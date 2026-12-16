@@ -3,17 +3,39 @@ options:
   developmentLanguage: en
 settings:
   base:
-    DEVELOPMENT_TEAM: HMYZQC543K
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.2"
     CURRENT_PROJECT_VERSION: 1
 targets:
+  VoiceRemote:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Phone, Shared, {path: LICENSE, buildPhase: resources}]
+    settings:
+      PRODUCT_NAME: Airo
+      PRODUCT_BUNDLE_IDENTIFIER: org.example.airo.phone
+      CURRENT_PROJECT_VERSION: 10
+      TARGETED_DEVICE_FAMILY: "1"
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Phone/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: Airo
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSMicrophoneUsageDescription: 말하기를 켜면 연결한 Mac의 Skydive로 음성을 전달합니다.
+        NSCameraUsageDescription: Mac에 표시된 연결 QR 코드를 읽습니다.
+        NSLocalNetworkUsageDescription: 같은 네트워크의 Mac과 음성 및 버튼 신호를 주고받습니다.
+        NSBonjourServices: [_vremic._tcp]
   VoiceBridge:
     type: application
     platform: macOS
     deploymentTarget: "26.0"
-    sources: [Mac, Shared]
+    sources: [Mac, Shared, {path: LICENSE, buildPhase: resources}]
     postBuildScripts:
       - name: Embed signed virtual microphone
         script: |
@@ -21,6 +43,7 @@ targets:
         basedOnDependencyAnalysis: false
     settings:
       PRODUCT_NAME: Airo
+      DEVELOPMENT_TEAM: HMYZQC543K
       PRODUCT_BUNDLE_IDENTIFIER: com.leeslab.voiceRemote.bridge
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ENABLE_APP_SANDBOX: NO

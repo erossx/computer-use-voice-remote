@@ -1,4 +1,4 @@
-name: Mac validation
+name: Airo validation
 on:
   pull_request:
     branches: [main]
@@ -25,6 +25,10 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
           xcodebuild -quiet -scheme VoiceBridge -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -derivedDataPath .build/mac build
+      - name: Build iPhone app without a signing identity
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -scheme VoiceRemote -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/ios build
       - name: Driver, session privacy and encrypted channel
         run: |
           set -euo pipefail

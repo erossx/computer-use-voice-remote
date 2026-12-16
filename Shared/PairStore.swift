@@ -35,6 +35,9 @@ struct PairStore {
         guard UUID(uuidString: code) != nil else { throw StoreError.invalidValue }
         let query = try itemQuery()
         var attributes: [String: Any] = [kSecValueData as String: Data(("v2:" + code).utf8)]
+        #if !os(macOS)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             var addition = try itemQuery(adding: true)

@@ -50,6 +50,14 @@ final class MediaButtons {
             handlers.append((command, handler, wasEnabled))
             command.isEnabled = true
         }
+        #if os(iOS)
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.enabled else { return }
+            self.acceptAfter = ProcessInfo.processInfo.systemUptime + 1
+        }
+        #endif
         publish()
         playCue(from: 600, to: 600, duration: 0.09)
     }

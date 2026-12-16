@@ -2,3 +2,26 @@
 *.xcodeproj/
 .DS_Store
 DerivedData/
+
+# Personal configuration and signing material
+.env
+.env.*
+*.xcconfig
+*.xcuserstate
+xcuserdata/
+*.p8
+*.p12
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain*
+*.xcarchive/
+*.dSYM/
+*.ipa
+*.dmg
+*.app/
+*.zip
+*.log
+__pycache__/
