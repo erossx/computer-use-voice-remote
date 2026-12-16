@@ -16,7 +16,7 @@ You can use the Mac app on its own. The optional iPhone companion is called **Ai
 ## Get started
 
 1. Use macOS 26 or later. Confirm you can [use Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). Account and regional availability may vary.
-2. Open the Mac app (currently built as Nimvoca). Grant control access only to Skydive. The integration depends on Skydive’s macOS menu commands, which may change.
+2. Open Airo on your Mac. Grant control access only to Skydive. The integration depends on Skydive’s macOS menu commands, which may change.
 3. Install the bundled virtual microphone from the app. macOS requests administrator approval to install the signed audio driver. Restart your Mac if the microphone is not detected.
 4. Choose AirPods as your Mac’s audio output, enable the AirPods remote and allow microphone access. Wait a second after the ready tone. Press a stem once and wait for the listening indicator before speaking.
 5. Press again to stop. If the headset control is unavailable, use the stop button in the Mac app. A mute banner or Siri may briefly appear depending on your AirPods settings. Other media controls may trigger listening while armed. Turn the remote off when finished.

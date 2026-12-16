@@ -10,7 +10,7 @@ enum DriverInstaller {
         guard let data=try? Data(contentsOf:plist),
               let dict=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any]
             else {return false}
-        return dict["CFBundleVersion"] as? String == "1"
+        return ["1","2"].contains(dict["CFBundleVersion"] as? String ?? "")
     }
     enum Failure:Error { case missing, denied }
 
@@ -30,7 +30,7 @@ enum DriverInstaller {
     }
     if test -e \"$dest\"; then
         verify \"$dest\"
-        test \"$(plutil -extract CFBundleVersion raw \"$dest/Contents/Info.plist\")\" = 1 || exit 17
+        case \"$(plutil -extract CFBundleVersion raw \"$dest/Contents/Info.plist\")\" in 1|2) ;; *) exit 17 ;; esac
     fi
     tmp=$(mktemp -d \"$base/.skydive.XXXXXXXX\")
     trap 'rm -rf \"$tmp\"' EXIT
@@ -40,7 +40,7 @@ enum DriverInstaller {
     install -m 644 \"$src/_CodeSignature/CodeResources\" \"$stage/Contents/_CodeSignature/CodeResources\"
     install -m 755 \"$src/MacOS/SkydiveRemoteMic\" \"$stage/Contents/MacOS/SkydiveRemoteMic\"
     verify \"$stage\"
-    test \"$(plutil -extract CFBundleVersion raw \"$stage/Contents/Info.plist\")\" = 2
+    test \"$(plutil -extract CFBundleVersion raw \"$stage/Contents/Info.plist\")\" = 3
     if test -e \"$dest\"; then
         mv \"$dest\" \"$tmp/previous\"
         if ! mv \"$stage\" \"$dest\"; then
@@ -62,7 +62,7 @@ enum DriverInstaller {
         try await Task.detached {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
-            proc.arguments = ["-e",script,url.appendingPathComponent("Contents").path,NSLocalizedString("Nimvoca Mic을 Mac의 가상 마이크로 등록합니다.",comment:"")]
+            proc.arguments = ["-e",script,url.appendingPathComponent("Contents").path,NSLocalizedString("Airo Mic을 Mac의 가상 마이크로 등록합니다.",comment:"")]
             try proc.run()
             proc.waitUntilExit()
             guard proc.terminationStatus == 0, onDisk else { throw Failure.denied }

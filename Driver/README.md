@@ -1,7 +1,7 @@
-# Nimvoca Mic
+# Airo Mic
 
-Original CoreAudio HAL AudioServerPlugIn for Nimvoca, written against Apple's public SDK.
-The driver publishes `Nimvoca Mic` (`com.leeslab.skydiveRemote.mic`), with one input and
+Original CoreAudio HAL AudioServerPlugIn for Airo, written against Apple's public SDK.
+The driver publishes `Airo Mic` (`com.leeslab.skydiveRemote.mic`), with one input and
 one output stream. Both use 48 kHz, stereo, native float32, interleaved PCM. The input can be
 the default microphone; the output cannot be the default output or system sound device.
 

@@ -55,7 +55,7 @@ func selectInput(_ d:UInt32)->Bool {
 }
 enum VirtualMic {
     static let uid = "com.leeslab.skydiveRemote.mic"
-    static let title = "Nimvoca Mic"
+    static let title = "Airo Mic"
 
     static func matches(_ device: AudioObjectID) -> Bool {
         getName(device, kAudioDevicePropertyDeviceUID) == uid && getName(device) == title

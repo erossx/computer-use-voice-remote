@@ -178,8 +178,8 @@ OSStatus property(AudioObjectID id, const AudioObjectPropertyAddress &a,
             return out.scalar<UInt32>(id == kAudioObjectPlugInObject ? kAudioObjectUnknown :
                                      id == deviceID ? kAudioObjectPlugInObject : deviceID);
         case kAudioObjectPropertyName:
-            return out.string(id == inputID ? CFSTR("Nimvoca Mic Input") :
-                              id == outputID ? CFSTR("Nimvoca Mic Feed") : CFSTR("Nimvoca Mic"));
+            return out.string(id == inputID ? CFSTR("Airo Mic Input") :
+                              id == outputID ? CFSTR("Airo Mic Feed") : CFSTR("Airo Mic"));
         case kAudioObjectPropertyManufacturer: return out.string(CFSTR("LeesLab"));
         case kAudioObjectPropertyOwnedObjects: {
             if (id == kAudioObjectPlugInObject)

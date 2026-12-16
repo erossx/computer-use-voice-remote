@@ -16,7 +16,7 @@ class Bridge: ObservableObject {
             AVCaptureDevice.requestAccess(for:.audio) { [weak self] ok in
                 DispatchQueue.main.async {
                     if ok {self?.arm(true)}
-                    else {self?.status="시스템 설정에서 Nimvoca 마이크 접근을 허용하세요"}
+                    else {self?.status="시스템 설정에서 Airo 마이크 접근을 허용하세요"}
                 }
             }
             return
@@ -272,10 +272,10 @@ final class Delegate:NSObject,NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     @StateObject var b=Bridge()
     var body: some Scene {
-        Window("Nimvoca",id:"connect") {
+        Window("Airo",id:"connect") {
             Dashboard(b:b).onAppear{delegate.bridge=b;NSApp.activate(ignoringOtherApps:true)}
         }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize)
-        MenuBarExtra("Nimvoca",systemImage:b.status=="듣는 중" ? "mic.fill":"waveform") {MenuContent(b:b)}
+        MenuBarExtra("Airo",systemImage:b.status=="듣는 중" ? "mic.fill":"waveform") {MenuContent(b:b)}
     }
 }
 struct MenuContent:View {
@@ -286,6 +286,6 @@ struct MenuContent:View {
         Toggle("AirPods 리모컨",isOn:Binding(get:{b.armed},set:{b.arm($0)})).disabled(!b.available && !b.armed)
         Button("연결 화면"){openWindow(id:"connect");NSApp.activate(ignoringOtherApps:true)}
         Button("듣기 종료"){if b.session.direct {b.session.cancelDirect()} else {b.session.stop()}}
-        Button("Nimvoca 종료"){NSApp.terminate(nil)}
+        Button("Airo 종료"){NSApp.terminate(nil)}
     }
 }

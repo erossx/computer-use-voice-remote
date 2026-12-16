@@ -75,7 +75,7 @@ void properties() {
     assert(get<AudioObjectID>(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput) == input);
     assert(get<AudioObjectID>(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput) == output);
     auto name = get<CFStringRef>(device, kAudioObjectPropertyName);
-    assert(CFEqual(name, CFSTR("Nimvoca Mic")));
+    assert(CFEqual(name, CFSTR("Airo Mic")));
     CFRelease(name);
     auto uid = get<CFStringRef>(device, kAudioDevicePropertyDeviceUID);
     assert(CFEqual(uid, CFSTR("com.leeslab.skydiveRemote.mic")));

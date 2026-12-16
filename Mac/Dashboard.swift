@@ -35,7 +35,7 @@ struct Dashboard: View {
                 HStack(spacing: 10) {
                     Image("RemoteMark").resizable().frame(width: 36,height: 36)
                         .clipShape(.rect(cornerRadius: 9)).accessibilityHidden(true)
-                    Text("Nimvoca").font(.title2.bold())
+                    Text("Airo").font(.title2.bold())
                     Spacer()
                     Button { setup = true } label: {
                         Label("가상 마이크",systemImage:"mic.circle")
@@ -80,12 +80,12 @@ struct Dashboard: View {
                 .clipShape(.rect(cornerRadius:22)).shadow(color:.blue.opacity(0.2),radius:14,y:6)
                 .accessibilityHidden(true)
             VStack(spacing:5) {
-                Text("Nimvoca").font(.largeTitle.bold())
+                Text("Airo").font(.largeTitle.bold())
                 Text("AirPods이나 iPhone으로 Mac의 Skydive를 제어하세요.").foregroundStyle(.secondary)
             }
             VStack(alignment:.leading,spacing:16) {
                 step("macbook","Mac 준비하기","Skydive를 열고 음성 모드를 꺼 주세요. 가상 마이크가 없으면 아래에서 설치하세요. 제어 권한을 요청하면 Skydive만 선택하세요.")
-                Button(localized(micReady ? "Nimvoca Mic 준비됨 · 자세히" : "가상 마이크 설치")){ setup=true }.buttonStyle(.borderless)
+                Button(localized(micReady ? "Airo Mic 준비됨 · 자세히" : "가상 마이크 설치")){ setup=true }.buttonStyle(.borderless)
                 Divider()
                 step("airpodspro","AirPods으로 바로 시작","Mac 사운드 출력에서 AirPods을 선택하고 리모컨을 켜세요. 마이크 접근을 허용한 뒤 스템을 한 번 누르면 시작하고, 다시 누르면 듣기와 작업이 중단됩니다.")
                 Divider()

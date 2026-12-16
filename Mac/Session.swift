@@ -66,12 +66,12 @@ final class Session {
     private func begin(local:UInt32? = nil) {
         guard phase == .idle else {return}
         guard screenUnlocked && macSessionUnlocked else { return report("Mac 잠금을 해제한 뒤 다시 시작하세요") }
-        guard canControlSkydive() else {return report("Mac의 Nimvoca에서 Skydive 제어를 허용하세요")}
+        guard canControlSkydive() else {return report("Mac의 Airo에서 Skydive 제어를 허용하세요")}
         guard menuItems().map(name).contains("Start Voice"),activeInputs()==[] else {
             return report("Skydive를 열고 음성 모드를 먼저 꺼주세요")
         }
         device = virtualMicID
-        guard device != 0 else { return report("Mac의 ‘가상 마이크’에서 Nimvoca Mic을 설치하거나 확인하세요") }
+        guard device != 0 else { return report("Mac의 ‘가상 마이크’에서 Airo Mic을 설치하거나 확인하세요") }
         previous = currentInput
         guard previous != 0, ids(device,kAudioDevicePropertyDeviceIsRunningSomewhere)==[0],
               let defaultOutput = ids(sys,kAudioHardwarePropertyDefaultOutputDevice)?.first,
