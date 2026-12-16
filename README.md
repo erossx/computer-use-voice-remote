@@ -4,7 +4,7 @@ An open-source voice remote for **OpenAI’s Skydive on Mac**. Press either AirP
 
 Developed independently by LeesLab. This project is not affiliated with, sponsored by, or endorsed by OpenAI or Apple. The current integration targets Skydive only.
 
-[**Download Airo for Mac**](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2/Airo-1.2-macOS.dmg) · [All releases](https://github.com/erossx/computer-use-voice-remote/releases) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md)
+[**Download Airo for Mac**](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.1/Airo-1.2.1-macOS.dmg) · [All releases](https://github.com/erossx/computer-use-voice-remote/releases) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md)
 
 ## Choose your device
 
@@ -58,7 +58,7 @@ For on-device testing use your own team and bundle identifier. See the [contribu
 
 Computer Use Voice Remote는 Mac에서 OpenAI의 Skydive를 AirPods이나 iPhone으로 제어하는 독립 앱입니다. OpenAI 또는 Apple과 제휴 관계가 없습니다.
 
-- **Mac** · [공증된 Airo 다운로드](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2/Airo-1.2-macOS.dmg) 후 응용 프로그램 폴더로 옮겨 실행하세요. AirPods을 Mac에 연결하면 iPhone 없이도 사용할 수 있습니다.
+- **Mac** · [공증된 Airo 다운로드](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.1/Airo-1.2.1-macOS.dmg) 후 응용 프로그램 폴더로 옮겨 실행하세요. AirPods을 Mac에 연결하면 iPhone 없이도 사용할 수 있습니다.
 - **iPhone** · [iPhone 소스 코드](Phone)도 MIT 라이선스로 공개합니다. Airo는 Apple App Store에 무료로 출시할 예정입니다. 출시 후 이곳에 다운로드 링크를 안내합니다.
 - 마이크를 설치한 뒤 제어할 앱으로 Skydive만 선택하세요. AirPods 리모컨을 켜고 준비음이 끝나면 스템을 짧게 한 번 누르세요. 다시 누르면 듣기와 진행 중인 작업이 중단됩니다.
 - iPhone을 사용할 때는 Mac의 AirPods 리모컨을 끄고 처음 한 번만 QR 코드를 스캔하세요. 양쪽 숫자가 같을 때만 iPhone과 Mac 순서로 승인하세요. 화면을 잠그면 음성 전송이 종료됩니다.
