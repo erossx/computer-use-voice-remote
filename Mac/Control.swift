@@ -93,7 +93,12 @@ func capturing(_ device:UInt32)->Bool {
 func canControlSkydive(prompt: Bool = false) -> Bool {
     var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
     if #available(macOS 27.3, *) {
+        #if compiler(>=6.4)
         options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = diveID
+        #else
+        // Older SDKs lack per-app authorization. Never request broader access as a fallback.
+        return false
+        #endif
     }
     return AXIsProcessTrustedWithOptions(options as CFDictionary)
 }
