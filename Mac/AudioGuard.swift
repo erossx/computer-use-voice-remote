@@ -57,6 +57,10 @@ enum AudioGuard {
             requirement = "anchor apple and identifier \"com.apple.replayd\""
         default: return false
         }
+        return validates(pid, requirement)
+    }
+
+    private static func validates(_ pid: UInt32, _ requirement: String) -> Bool {
         var code: SecCode?
         var rule: SecRequirement?
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary,
@@ -65,6 +69,18 @@ enum AudioGuard {
               SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess,
               let rule else { return false }
         return SecCodeCheckValidity(code, [], rule) == errSecSuccess
+    }
+
+    // During the start/stop sound, corespeechd reports [speaker, unknown]
+    // as inputs. Only accept this exact, signed, output-only speaker route.
+    static func speakerReference(pid: UInt32, bundle: String, inputs: [UInt32],
+                                 outputs: [UInt32], device: UInt32) -> Bool {
+        guard bundle == "com.apple.CoreSpeech", inputs.count == 2, inputs[1] == 0,
+              inputs[0] != 0, inputs[0] != device, outputs == [inputs[0]],
+              ids(inputs[0], kAudioDevicePropertyTransportType) == [kAudioDeviceTransportTypeBuiltIn],
+              ids(inputs[0], kAudioDevicePropertyStreams, input) == [],
+              ids(inputs[0], kAudioDevicePropertyStreams, output)?.isEmpty == false else { return false }
+        return validates(pid, "anchor apple and identifier \"com.apple.corespeechd\"")
     }
 
     static func check(device: UInt32, requireWriter: Bool) -> Verdict {
@@ -89,6 +105,11 @@ enum AudioGuard {
             guard let inputs, let outputs,
                   reading[0] == 0 || !inputs.isEmpty,
                   writing[0] == 0 || !outputs.isEmpty else { return .unverifiable }
+            if inputs.contains(0), reading == [1], writing == [1],
+               speakerReference(pid: pid[0], bundle: getName(process, kAudioProcessPropertyBundleID),
+                                inputs: inputs, outputs: outputs, device: device) {
+                continue
+            }
             let trusted = inputs.contains(device) && trustedReader(pid: pid[0], bundle: getName(process, kAudioProcessPropertyBundleID))
             clients.append(Client(pid: pid[0], readerTrusted: trusted, reading: reading[0] == 1,
                                   writing: writing[0] == 1, inputs: inputs, outputs: outputs))

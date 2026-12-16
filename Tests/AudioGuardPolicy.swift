@@ -24,6 +24,10 @@ import Foundation
         precondition(result([ownAirPods, reader]) == .safe)
         precondition(AudioGuard.evaluate([], device: 0, ownPID: own, requireWriter: false) == .unverifiable)
         precondition(AudioGuard.evaluate([], device: device, ownPID: 0, requireWriter: false) == .unverifiable)
+        for route: [UInt32] in [[0], [device, 0], [0, device], [456, 0], [456, device, 0]] {
+            precondition(!AudioGuard.speakerReference(pid: own, bundle: "com.apple.CoreSpeech",
+                         inputs: route, outputs: [456], device: device))
+        }
         for malformed in [
             C(pid: 0, readerTrusted: true, reading: true, writing: false, inputs: [device], outputs: []),
             C(pid: 7, readerTrusted: true, reading: true, writing: false, inputs: [], outputs: []),
