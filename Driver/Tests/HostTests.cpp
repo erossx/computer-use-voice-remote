@@ -166,7 +166,7 @@ void audioAndLifecycle() {
                                         &will, &inPlace) == noErr && will && inPlace);
     assert(io(false, 1000, source) == noErr);
     assert(io(true, 1000, received) == noErr && received == source);
-    assert(io(true, 1000, second) == noErr && second == source); // independent reader
+    assert(io(true, 1000, second, true, 20) == noErr && second == source); // independent reader
     assert(io(true, 1256, received) == noErr);
     silence(received); // no repeats when the producer stops sending
     assert(io(true, 1000 + skydive::Loopback::capacity, received) == noErr);
@@ -209,12 +209,20 @@ void audioAndLifecycle() {
     assert((*driver)->StopIO(driver, device, 10) == noErr);
     assert(get<UInt32>(device, kAudioDevicePropertyDeviceIsRunning) == 1);
     assert((*driver)->StopIO(driver, device, 10) != noErr); // no count underflow
-    assert(io(false, 1000, source) == noErr);
-    assert(io(true, 1000, received) == noErr && received == source);
+    assert(io(false, 1000, source) == noErr); // stopped client's write is discarded
+    assert(io(true, 1000, received, true, 20) == noErr);
+    silence(received);
+    assert(io(false, 1000, source, true, 20) == noErr);
+    for (UInt32 inactive : {10u, 30u, 999u}) {
+        received = source;
+        assert(io(true, 1000, received, true, inactive) == noErr);
+        silence(received);
+    }
+    assert(io(true, 1000, received, true, 20) == noErr && received == source);
     assert((*driver)->StopIO(driver, device, 20) == noErr);
     assert(get<UInt32>(device, kAudioDevicePropertyDeviceIsRunning) == 0);
     assert((*driver)->StartIO(driver, device, 30) == noErr);
-    assert(io(true, 1000, received) == noErr);
+    assert(io(true, 1000, received, true, 30) == noErr);
     silence(received); // restart excludes the previous session
     assert((*driver)->StopIO(driver, device, 30) == noErr);
     std::vector<float> oversized((skydive::Loopback::maximumFrames + 1) * 2, 9);

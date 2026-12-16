@@ -63,7 +63,7 @@ The SDK gives `AddDeviceClient` a client ID, PID, and bundle ID; `StartIO` recei
 that registered client ID. For nonzero IDs this driver permits starts only for
 `com.leeslab.voiceRemote.bridge`, `com.openai.sky.dive`, and `com.apple.replayd`.
 Unknown registrations, missing bundle IDs, invalid PIDs, and other applications
-cannot start client-specific IO. Removal revokes the registration.
+cannot start client-specific IO. Removal revokes the registration. For nonzero IDs, each audio callback checks the active client list with lock-free atomic reads. Inactive clients receive silence and their writes are discarded.
 
 The SDK reserves client ID 0 for the host's own requests. Host-owned shared IO
 remains supported, including `ReadInput` and mixed `WriteMix` callbacks. This
