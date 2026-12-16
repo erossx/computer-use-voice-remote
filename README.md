@@ -29,6 +29,8 @@ For iPhone control, disable the Mac AirPods remote and put both devices on the s
 
 The bridge temporarily changes the default input and streams audio locally to Skydive. Skydive processes requests under its own service terms. Avoid concurrent recording apps. The Mac app checks audio clients and watches for Bluetooth hang-up events during direct use. These checks cannot guarantee exclusive microphone access. Pairing credentials are stored in Keychain. Revoke the pairing on the Mac before transferring a device. Forgetting a Mac on the iPhone only clears that phone’s credentials. Also remove the saved pairing on the iPhone.
 
+When a session ends, Airo restores the previous input or falls back to the built-in microphone if the previous device is unavailable. If Airo quits unexpectedly and the virtual microphone remains selected, reopen Airo when no apps are recording, or choose your microphone in System Settings → Sound → Input.
+
 Deleting the app leaves the system driver installed. Quit audio apps, remove only `/Library/Audio/Plug-Ins/HAL/SkydiveRemoteMic.driver` in Finder and restart macOS. Check your input in System Settings.
 
 ## Build and test

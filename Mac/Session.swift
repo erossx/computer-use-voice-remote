@@ -36,7 +36,11 @@ final class Session {
     }
     let airInput = AirInput()
     private let sink = Sink()
-    private var device: UInt32 = 0, previous: UInt32 = 0
+    private var device: UInt32 = 0
+    private let recovery = InputRecovery()
+    private var pendingRecovery = true
+    private var nextRecovery = 0.0
+    private var recoveryNotice = false
     private var requested = false, stopTask = false
     private var since = 0.0, lastBeat = 0.0, lastAttempt = 0.0
     var report: (String)->Void = { _ in }
@@ -72,7 +76,7 @@ final class Session {
         }
         device = virtualMicID
         guard device != 0 else { return report("Mac의 ‘가상 마이크’에서 Airo Mic을 설치하거나 확인하세요") }
-        previous = currentInput
+        let previous = currentInput
         guard previous != 0, ids(device,kAudioDevicePropertyDeviceIsRunningSomewhere)==[0],
               let defaultOutput = ids(sys,kAudioHardwarePropertyDefaultOutputDevice)?.first,
               let systemOutput = ids(sys,kAudioHardwarePropertyDefaultSystemOutputDevice)?.first,
@@ -82,7 +86,10 @@ final class Session {
         }
         guard privacyCheck(requireWriter: false) else { return }
         do {try sink.start(device:device)} catch {return report("오디오 준비 실패 · " + error.localizedDescription)}
-        guard previous != 0, selectInput(device) else { sink.stop();return report("입력 전환 실패") }
+        guard currentInput == previous else {sink.stop();return report("입력 전환 실패")}
+        recovery.remember(previous)
+        pendingRecovery = true
+        guard selectInput(device) else { sink.stop();return report("입력 전환 실패") }
         direct = local != nil
         requested = false
         lastBeat = now
@@ -100,7 +107,16 @@ final class Session {
         tick()
     }
     func tick() {
-        if phase == .idle {return}
+        if phase == .idle {
+            if pendingRecovery && screenUnlocked && macSessionUnlocked && now >= nextRecovery {
+                nextRecovery = now + 2
+                pendingRecovery = !recovery.restore()
+                if pendingRecovery && !recoveryNotice { report("Mac 사운드 설정에서 입력을 복원하세요") }
+                if !pendingRecovery && recoveryNotice { report("대기 중") }
+                recoveryNotice = pendingRecovery
+            }
+            return
+        }
         let elapsed = now - since
         if phase != .stopping {
             guard privacyCheck(requireWriter: true) else { return }
@@ -138,17 +154,16 @@ final class Session {
             }
             let gone = NSRunningApplication.runningApplications(withBundleIdentifier:diveID).isEmpty
             if elapsed > (requested ? 1.2 : 0.4), !requested || ((gone || labels.contains("Start Voice")) && !capturing(device) && activeInputs()==[]) {
-                if currentInput == device && previous != device && ids(previous,kAudioDevicePropertyDeviceIsAlive) == [1] {
-                    if now-lastAttempt > 0.4 {
-                        lastAttempt = now
-                        if !selectInput(previous) {report("Mac 사운드 설정에서 입력을 복원하세요")}
-                    }
-                    return
-                }
+                if now-lastAttempt <= 0.4 { return }
+                lastAttempt = now
+                let restored = recovery.restore()
+                pendingRecovery = !restored || currentInput == device
+                if pendingRecovery && elapsed < 5 { return }
                 if stopTask { press(["Stop Skydive"]);stopTask = false }
                 direct = false
                 transition(.idle)
-                report("대기 중")
+                recoveryNotice = pendingRecovery
+                report(pendingRecovery ? "Mac 사운드 설정에서 입력을 복원하세요" : "대기 중")
             } else if elapsed > 5 {report("Mac에서 Skydive 음소거를 확인하세요")}
         case .idle: break
         }

@@ -57,7 +57,7 @@ targets:
       path: Mac/Info.plist
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
-        CFBundleVersion: "17"
+        CFBundleVersion: "18"
         CFBundleDisplayName: Airo
         NSMicrophoneUsageDescription: AirPods 리모컨을 켜고 버튼을 누르면 AirPods 마이크 소리를 Skydive로 전달합니다.
         NSLocalNetworkUsageDescription: 아이폰 리모컨에 연결합니다.

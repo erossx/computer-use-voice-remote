@@ -17,11 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {language: swift, runner: macos-26-intel, mode: manual}
+          - {language: swift, runner: macos-26, mode: manual}
           - {language: c-cpp, runner: ubuntu-latest, mode: none}
           - {language: actions, runner: ubuntu-latest, mode: none}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -35,9 +35,9 @@ jobs:
         if: matrix.language == 'swift'
         run: |
           set -euo pipefail
-          mkdir -p .build
-          xcrun --sdk macosx swiftc -swift-version 5 -whole-module-optimization -c -module-name AiroMac -target x86_64-apple-macosx26.0 -sdk "$(xcrun --sdk macosx --show-sdk-path)" Mac/*.swift Shared/*.swift -o .build/mac.o
-          xcrun --sdk iphoneos swiftc -swift-version 5 -whole-module-optimization -c -module-name AiroPhone -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Phone/*.swift Shared/*.swift -o .build/phone.o
+          bash Scripts/GenerateCI.sh
+          xcodebuild -quiet -scheme VoiceBridge -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -derivedDataPath .build/mac build
+          xcodebuild -quiet -scheme VoiceRemote -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/ios build
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           category: /language:${{ matrix.language }}
