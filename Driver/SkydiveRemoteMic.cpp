@@ -343,7 +343,7 @@ OSStatus removeDeviceClient(AudioServerPlugInDriverRef ref, AudioObjectID id,
         if (runningClients[i] != info->mClientID) continue;
         runningClients[i] = runningClients[count - 1];
         runningCount.store(count - 1);
-        if (count == 1) loopback.invalidate();
+        loopback.invalidate();
         break;
     }
     return noErr;
@@ -432,7 +432,9 @@ OSStatus startIO(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client
     for (UInt32 i = 0; i < count; ++i)
         if (runningClients[i] == client) return noErr;
     if (count == maxClients) return kAudioHardwareIllegalOperationError;
-    if (!count) loopback.invalidate();
+    // A newly observed consumer must not inherit buffered audio from before
+    // its start. Shared host callbacks remain supported, not exclusive.
+    loopback.invalidate();
     runningClients[count] = client;
     runningCount.store(count + 1);
     return noErr;
@@ -445,7 +447,7 @@ OSStatus stopIO(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client)
         if (runningClients[i] != client) continue;
         runningClients[i] = runningClients[count - 1];
         runningCount.store(count - 1);
-        if (count == 1) loopback.invalidate();
+        loopback.invalidate();
         return noErr;
     }
     return kAudioHardwareIllegalOperationError;

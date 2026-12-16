@@ -30,7 +30,25 @@ struct SecureChannelTest {
         return (host, join)
     }
     static func main() throws {
+        var budget = HandshakeAdmission()
+        require(!budget.admit(at: 0, pending: 4), "concurrent handshake cap")
+        for _ in 0..<12 { require(budget.admit(at: 0, pending: 0), "admission within window") }
+        require(!budget.admit(at: 9.999, pending: 0), "handshake rate cap")
+        require(budget.admit(at: 10, pending: 0), "admission recovers next window")
+        require(!budget.admit(at: 10, pending: 4), "concurrency cap survives window reset")
         let code = UUID().uuidString
+        let legacy = "VoiceRemote-" + SHA256.hash(data: Data(("discovery:" + code).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        require(Wire.serviceName(code) == legacy, "released discovery remains default")
+        let epoch: TimeInterval = 900_000
+        let rotating = Wire.serviceName(code, rotating: true, now: epoch)
+        require(rotating != legacy, "rotating discovery omits stable legacy name")
+        require(rotating != Wire.serviceName(code, rotating: true, now: epoch + 300), "discovery rotates each epoch")
+        require(Wire.matchesService(legacy, code: code, now: epoch), "new client discovers released host")
+        for offset in [-300.0, 0, 300] {
+            require(Wire.matchesService(rotating, code: code, now: epoch + offset), "adjacent epoch discovery")
+        }
+        require(!Wire.matchesService(rotating, code: code, now: epoch + 600), "expired discovery name")
+        require(!Wire.matchesService(rotating, code: UUID().uuidString, now: epoch), "discovery binds pairing secret")
         let (host, join) = try complete(code: code)
         let (secondHost, secondJoin) = try complete(code: code)
         require(host.pairingKey != secondHost.pairingKey, "distinct enrollment each session")
@@ -89,7 +107,7 @@ struct SecureChannelTest {
         let unrelatedFinish = try firstJoin.receiveHandshake(unrelatedHost.hello)!
         rejects("cross-transcript confirmation") { _ = try firstHost.receiveHandshake(unrelatedFinish) }
         require(!firstHost.isReady && firstHost.pairingKey == nil, "failed confirmation exposes no enrollment")
-        print("PASS: PSK authentication, role/transcript binding, explicit confirmation, fresh enrollment, directional AEAD, tamper/replay/order/size/legacy rejection, low-order X25519 rejection")
+        print("PASS: handshake admission caps, rotating/legacy discovery, PSK authentication, role/transcript binding, explicit confirmation, fresh enrollment, directional AEAD, tamper/replay/order/size/legacy rejection, low-order X25519 rejection")
     }
     static func tryOpen(_ channel: SecureChannel, _ record: Data) -> Data {
         do { return try channel.open(record) } catch { fatalError("unexpected open failure: \(error)") }

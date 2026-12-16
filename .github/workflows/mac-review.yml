@@ -22,8 +22,7 @@ jobs:
       - name: Build without distribution credentials
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
-          xcodegen generate
+          bash Scripts/GenerateCI.sh
           xcodebuild -quiet -scheme VoiceBridge -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -derivedDataPath .build/mac build
       - name: Build iPhone app without a signing identity
         run: |
@@ -36,3 +35,6 @@ jobs:
           zsh Tests/Privacy.sh
           swiftc -swift-version 5 Shared/Wire.swift Tests/SecureChannelTest.swift -o .build/secure
           .build/secure
+          swiftc -D WIRE_TEST -swift-version 5 Shared/Wire.swift Tests/WireGuardTest.swift -o .build/wirecheck
+          .build/wirecheck
+          zsh Tests/Pairing.sh

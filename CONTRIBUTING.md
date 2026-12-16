@@ -16,4 +16,4 @@ Run `xcodegen generate` and open `MacRemote.xcodeproj`. Select the **VoiceRemote
 
 For language changes, edit `Scripts/localize_catalog.tsv` and, where appropriate, `Scripts/localize_korean.json`. Run `python3 Scripts/localize_generate.py` with Python 3.12 or newer. Include the resulting string tables in the PR. Check the affected screens on a small display.
 
-The optional `zsh Tests/Pairing.sh` integration check uses local networking and temporary keychain entries. It stubs the microphone and Skydive. Document physical device and simulator results separately. Do not attach provisioning profiles, device identifiers, personal paths, signing identities or private App Review materials.
+The `zsh Tests/Pairing.sh` integration check runs in CI with a loopback-only listener and temporary keychain entries. It stubs the microphone and Skydive. Document physical device and simulator results separately. Do not attach provisioning profiles, device identifiers, personal paths, signing identities or private App Review materials.

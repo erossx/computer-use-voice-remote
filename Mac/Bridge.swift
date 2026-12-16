@@ -46,6 +46,10 @@ class Bridge: ObservableObject {
     @Published private(set) var verification = ""
     @Published private(set) var migrating = false
     @Published private(set) var unlocked = macSessionUnlocked
+    // Old iPhones only discover the original service name. Opt in only after
+    // receiving a capability on an authenticated, approved connection.
+    private let discoveryPreference = "pairedPeerRotatingDiscoveryV1"
+    private(set) var rotatesDiscovery = false
     private var credential = ""
     private var expires: TimeInterval = 0
     private var approvalDeadline: TimeInterval = 0
@@ -91,6 +95,13 @@ class Bridge: ObservableObject {
                 return
             }
             guard self.paired else {return}
+            if data == Data("discovery-rotation-v1".utf8) {
+                if !self.rotatesDiscovery {
+                    self.rotatesDiscovery = true
+                    UserDefaults.standard.set(true, forKey: self.discoveryPreference)
+                }
+                return
+            }
             if data == Data("ping".utf8) {
                 self.lastPing = Date()
                 self.wire.send(Data("pong".utf8))
@@ -158,6 +169,8 @@ class Bridge: ObservableObject {
         guard phoneApproved, unlocked, macSessionUnlocked, !verification.isEmpty, now < approvalDeadline,
               let key=wire.pairingKey, wire.verificationCode == verification else {return}
         do {
+            UserDefaults.standard.removeObject(forKey: discoveryPreference)
+            rotatesDiscovery=false
             try store.save(key)
             credential=key
             verification=""
@@ -184,7 +197,8 @@ class Bridge: ObservableObject {
             code=record == nil ? credential : ""
             expires=registered ? 0 : now+300
             storeError=false
-            wire.host(code:credential)
+            rotatesDiscovery = registered && UserDefaults.standard.bool(forKey: discoveryPreference)
+            wire.host(code:credential, rotating:rotatesDiscovery)
         } catch {
             storeError=true
             link="키체인을 열 수 없습니다. 잠금 해제 후 다시 시도하세요."
@@ -234,7 +248,7 @@ class Bridge: ObservableObject {
         let job = DispatchWorkItem { [weak self] in
             guard let self, self.unlocked, !self.paired, !self.credential.isEmpty else {return}
             if !self.registered && !self.migrating {self.reset();return}
-            self.wire.host(code:self.credential)
+            self.wire.host(code:self.credential, rotating:self.rotatesDiscovery)
         }
         retryJob = job
         failures = min(failures+1,5)
@@ -246,6 +260,8 @@ class Bridge: ObservableObject {
         retryJob?.cancel()
         do {
             try store.delete()
+            UserDefaults.standard.removeObject(forKey: discoveryPreference)
+            rotatesDiscovery=false
             restore()
         } catch {storeError=true;link="키체인 저장 실패 · 기존 등록 유지"}
     }

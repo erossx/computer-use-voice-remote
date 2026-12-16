@@ -18,7 +18,7 @@ You can use the Mac app on its own. The optional iPhone companion is called **Ai
 ## Get started
 
 1. Use macOS 26 or later. Confirm you can [use Skydive on your Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). Account and regional availability may vary.
-2. Open Airo on your Mac. Grant control access only to Skydive. The integration depends on Skydive’s macOS menu commands, which may change.
+2. Open Airo on your Mac. Where available, grant control access only to Skydive. On macOS versions before 27.3, Accessibility permission grants broader system access. Only grant this permission to a trusted build. The integration depends on Skydive’s macOS menu commands, which may change.
 3. Install the bundled virtual microphone from the app. macOS requests administrator approval to install the signed audio driver. Restart your Mac if the microphone is not detected.
 4. Choose AirPods as your Mac’s audio output, enable the AirPods remote and allow microphone access. Wait a second after the ready tone. Press a stem once and wait for the listening indicator before speaking.
 5. Press again to stop. If the headset control is unavailable, use the stop button in the Mac app. A mute banner or Siri may briefly appear depending on your AirPods settings. Other media controls may trigger listening while armed. Turn the remote off when finished.
@@ -27,7 +27,7 @@ For iPhone control, disable the Mac AirPods remote and put both devices on the s
 
 ## Privacy and removal
 
-The bridge temporarily changes the default input and streams audio locally to Skydive. Skydive processes requests under its own service terms. Avoid concurrent recording apps. The Mac app checks audio clients and watches for Bluetooth hang-up events during direct use. These checks cannot guarantee exclusive microphone access. Pairing credentials are stored in Keychain. Revoke the pairing on the Mac before transferring a device.
+The bridge temporarily changes the default input and streams audio locally to Skydive. Skydive processes requests under its own service terms. Avoid concurrent recording apps. The Mac app checks audio clients and watches for Bluetooth hang-up events during direct use. These checks cannot guarantee exclusive microphone access. Pairing credentials are stored in Keychain. Revoke the pairing on the Mac before transferring a device. Forgetting a Mac on the iPhone only clears that phone’s credentials. Also remove the saved pairing on the iPhone.
 
 Deleting the app leaves the system driver installed. Quit audio apps, remove only `/Library/Audio/Plug-Ins/HAL/SkydiveRemoteMic.driver` in Finder and restart macOS. Check your input in System Settings.
 
@@ -66,3 +66,18 @@ Computer Use Voice Remote는 Mac에서 OpenAI의 Skydive를 AirPods이나 iPhone
 ## License
 
 The source code is available under the [MIT License](LICENSE). Third-party product names belong to their respective owners. This project does not distribute Skydive or provide access to OpenAI services.
+
+## Security checks
+
+Run the checks below on a Mac. Both network tests use synthetic peers over the loopback interface. They do not require inbound access from the LAN, an iPhone or a microphone. Never enable the `WIRE_TEST` compilation condition in an app build.
+
+```sh
+mkdir -p .build
+swiftc -swift-version 5 Shared/Wire.swift Tests/SecureChannelTest.swift -o .build/secure
+.build/secure
+swiftc -D WIRE_TEST -swift-version 5 Shared/Wire.swift Tests/WireGuardTest.swift -o .build/wirecheck
+.build/wirecheck
+zsh Tests/Pairing.sh
+```
+
+For a suspected security issue, use [private vulnerability reporting](https://github.com/erossx/computer-use-voice-remote/security/advisories/new). Omit pairing codes, credentials and recordings.

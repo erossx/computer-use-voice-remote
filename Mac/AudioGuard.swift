@@ -27,9 +27,14 @@ enum AudioGuard {
 
     static func evaluate(_ clients: [Client]?, device: UInt32, ownPID: UInt32,
                          requireWriter: Bool) -> Verdict {
-        guard device != 0, let clients else { return .unverifiable }
+        guard device != 0, ownPID != 0, let clients else { return .unverifiable }
         var writerFound = false
         for c in clients {
+            guard c.pid != 0,
+                  !c.reading || (!c.inputs.isEmpty && !c.inputs.contains(0)),
+                  !c.writing || (!c.outputs.isEmpty && !c.outputs.contains(0)) else {
+                return .unverifiable
+            }
             // Only this exact bridge process may feed PCM into the device.
             if c.writing && c.outputs.contains(device) {
                 guard c.pid == ownPID else { return .unexpectedClient }

@@ -23,6 +23,14 @@ import Foundation
         let ownAirPods = C(pid: own, readerTrusted: false, reading: true, writing: true, inputs: [456], outputs: [device])
         precondition(result([ownAirPods, reader]) == .safe)
         precondition(AudioGuard.evaluate([], device: 0, ownPID: own, requireWriter: false) == .unverifiable)
+        precondition(AudioGuard.evaluate([], device: device, ownPID: 0, requireWriter: false) == .unverifiable)
+        for malformed in [
+            C(pid: 0, readerTrusted: true, reading: true, writing: false, inputs: [device], outputs: []),
+            C(pid: 7, readerTrusted: true, reading: true, writing: false, inputs: [], outputs: []),
+            C(pid: own, readerTrusted: false, reading: false, writing: true, inputs: [], outputs: [0, device])
+        ] {
+            precondition(result([writer, malformed]) == .unverifiable)
+        }
         print("PASS audio client policy: readers, writers, missing observations, unrelated devices, AirPods")
     }
 }
