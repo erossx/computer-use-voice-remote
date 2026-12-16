@@ -1,0 +1,34 @@
+name: Mac validation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: Mac build and checks
+    if: github.event.pull_request.draft != true
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build without distribution credentials
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -scheme VoiceBridge -configuration Debug -destination 'platform=macOS' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= -derivedDataPath .build/mac build
+      - name: Driver, session privacy and encrypted channel
+        run: |
+          set -euo pipefail
+          bash Driver/Tests/run.sh
+          zsh Tests/Privacy.sh
+          swiftc -swift-version 5 Shared/Wire.swift Tests/SecureChannelTest.swift -o .build/secure
+          .build/secure
