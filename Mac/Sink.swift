@@ -139,6 +139,10 @@ final class Sink {
     private func clear() {
         pthread_mutex_lock(&mutex)
         accepting = false
+        // Release queued voice content as well as resetting its logical bounds.
+        samples.withUnsafeMutableBytes { bytes in
+            if let base = bytes.baseAddress { memset(base, 0, bytes.count) }
+        }
         readIndex = 0
         count = 0
         previous = nil

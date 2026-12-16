@@ -10,7 +10,7 @@ enum DriverInstaller {
         guard let data=try? Data(contentsOf:plist),
               let dict=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any]
             else {return false}
-        return ["1","2"].contains(dict["CFBundleVersion"] as? String ?? "")
+        return ["1","2","3"].contains(dict["CFBundleVersion"] as? String ?? "")
     }
     enum Failure:Error { case missing, denied }
 
@@ -30,7 +30,7 @@ enum DriverInstaller {
     }
     if test -e \"$dest\"; then
         verify \"$dest\"
-        case \"$(plutil -extract CFBundleVersion raw \"$dest/Contents/Info.plist\")\" in 1|2) ;; *) exit 17 ;; esac
+        case \"$(plutil -extract CFBundleVersion raw \"$dest/Contents/Info.plist\")\" in 1|2|3) ;; *) exit 17 ;; esac
     fi
     tmp=$(mktemp -d \"$base/.skydive.XXXXXXXX\")
     trap 'rm -rf \"$tmp\"' EXIT
@@ -40,7 +40,7 @@ enum DriverInstaller {
     install -m 644 \"$src/_CodeSignature/CodeResources\" \"$stage/Contents/_CodeSignature/CodeResources\"
     install -m 755 \"$src/MacOS/SkydiveRemoteMic\" \"$stage/Contents/MacOS/SkydiveRemoteMic\"
     verify \"$stage\"
-    test \"$(plutil -extract CFBundleVersion raw \"$stage/Contents/Info.plist\")\" = 3
+    test \"$(plutil -extract CFBundleVersion raw \"$stage/Contents/Info.plist\")\" = 4
     if test -e \"$dest\"; then
         mv \"$dest\" \"$tmp/previous\"
         if ! mv \"$stage\" \"$dest\"; then

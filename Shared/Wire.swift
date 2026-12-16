@@ -10,12 +10,21 @@ final class Wire {
     var onMessage: (Data) -> Void = { _ in }
     var onState: (String) -> Void = { _ in }
     var onConnected: (Bool) -> Void = { _ in }
-    /// Emitted once after failure cleanup and status delivery; never for close().
+    /// Emitted once after session/listener failure cleanup, never for rejected host candidates or close().
     var onFailure: () -> Void = {}
     /// Available before onConnected(true), only after mutual key confirmation.
     private(set) var pairingKey: String?
     private(set) var verificationCode = ""
 
+    #if WIRE_TEST
+    var testPort: NWEndpoint.Port? { listener?.port }
+    static var testJoinPort: NWEndpoint.Port?
+    var rejected: (String) -> Void = { _ in }
+    #endif
+    private var candidates: [UUID: Wire] = [:]
+    private var authenticatedPeer: Wire?
+    private var admission = HandshakeAdmission()
+    private var discoveryTimer: DispatchWorkItem?
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var connection: NWConnection?
@@ -32,6 +41,7 @@ final class Wire {
     init() {}
 
     deinit {
+        discoveryTimer?.cancel()
         deadline?.cancel()
         frameDeadline?.cancel()
         browser?.cancel()
@@ -39,29 +49,42 @@ final class Wire {
         connection?.cancel()
     }
 
-    func host(code: String) {
+    func host(code: String, rotating: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
         close()
         guard valid(code) else { return }
         let token = generation
         do {
-            let server = try NWListener(using: Self.parameters(code: code))
+            let listenerParameters = Self.parameters(code: code)
+            #if WIRE_TEST
+            listenerParameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            #endif
+            let server = try NWListener(using: listenerParameters)
             listener = server
-            server.service = NWListener.Service(name: Self.serviceName(code), type: Self.serviceType)
+            #if !WIRE_TEST
+            server.service = NWListener.Service(name: Self.serviceName(code, rotating: rotating), type: Self.serviceType)
+            if rotating { refreshDiscovery(server, code: code, token: token) }
+            #endif
             server.stateUpdateHandler = { [weak self] state in
                 guard let self, self.generation == token else { return }
                 switch state {
-                case .ready: self.onState("iPhone 연결을 기다리는 중")
+                case .ready:
+                    #if WIRE_TEST
+                    Self.testJoinPort = self.listener?.port
+                    #endif
+                    self.onState("iPhone 연결을 기다리는 중")
                 case .failed, .waiting:
                     self.fail("로컬 네트워크를 열 수 없습니다. 네트워크 권한을 확인하세요.")
                 default: break
                 }
             }
             server.newConnectionHandler = { [weak self] incoming in
-                guard let self, self.generation == token, self.connection == nil else {
+                guard let self, self.generation == token, self.authenticatedPeer == nil,
+                      self.admission.admit(at: Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000,
+                                           pending: self.candidates.count) else {
                     incoming.cancel(); return
                 }
-                self.attach(incoming, token: token, role: .host, code: code)
+                self.acceptCandidate(incoming, token: token, code: code)
             }
             server.start(queue: .main)
         } catch { fail("연결을 준비하지 못했습니다.") }
@@ -72,13 +95,18 @@ final class Wire {
         close()
         guard valid(code) else { return }
         let token = generation
+        #if WIRE_TEST
+        guard let port = Self.testJoinPort else { fail("테스트 연결 포트가 없습니다."); return }
+        attach(NWConnection(host: "127.0.0.1", port: port, using: Self.parameters(code: code)), token: token, role: .join, code: code)
+        return
+        #else
         let search = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: .tcp)
         browser = search
         onState("같은 네트워크의 Mac을 찾는 중")
         search.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self, self.generation == token, self.connection == nil else { return }
             guard let result = results.first(where: {
-                if case let .service(name, _, _, _) = $0.endpoint { return name == Self.serviceName(code) }
+                if case let .service(name, _, _, _) = $0.endpoint { return Self.matchesService(name, code: code) }
                 return false
             }) else { return }
             self.browser?.cancel()
@@ -95,10 +123,12 @@ final class Wire {
         }
         search.start(queue: .main)
         armDeadline(token: token, seconds: 20)
+        #endif
     }
 
     func send(_ data: Data) {
         dispatchPrecondition(condition: .onQueue(.main))
+        if let authenticatedPeer { authenticatedPeer.send(data); return }
         guard ready, let connection, let channel else { return }
         guard data.count <= SecureChannel.maximumPlaintext else { fail("전송할 데이터가 너무 큽니다."); return }
         do { sendFrame(try channel.seal(data), peer: connection, token: generation) }
@@ -108,6 +138,14 @@ final class Wire {
     func close() {
         dispatchPrecondition(condition: .onQueue(.main))
         generation = UUID()
+        discoveryTimer?.cancel(); discoveryTimer = nil
+        let pending = Array(candidates.values)
+        candidates.removeAll()
+        let active = authenticatedPeer
+        authenticatedPeer = nil
+        pending.forEach { $0.close() }
+        active?.close()
+        admission = HandshakeAdmission()
         deadline?.cancel(); deadline = nil
         frameDeadline?.cancel(); frameDeadline = nil
         browser?.cancel(); browser = nil
@@ -128,11 +166,74 @@ final class Wire {
         return true
     }
 
-    private static func serviceName(_ code: String) -> String {
-        "VoiceRemote-" + SHA256.hash(data: Data(("discovery:" + code).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    // Legacy discovery remains the default until both authenticated peers explicitly
+    // negotiate rotating discovery. Publishing a legacy alias would defeat privacy.
+    static func serviceName(_ code: String, rotating: Bool = false, now: TimeInterval = Date().timeIntervalSince1970) -> String {
+        let label = rotating ? "discovery rotating v1:\(Int64(floor(now / 300))):" : "discovery:"
+        return "VoiceRemote-" + SHA256.hash(data: Data((label + code).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func parameters(code: String) -> NWParameters {
+    static func matchesService(_ name: String, code: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        if name == serviceName(code) { return true }
+        return [-300.0, 0, 300].contains { name == serviceName(code, rotating: true, now: now + $0) }
+    }
+
+    private func refreshDiscovery(_ server: NWListener, code: String, token: UUID) {
+        let work = DispatchWorkItem { [weak self, weak server] in
+            guard let self, let server, self.generation == token, self.listener === server else { return }
+            server.service = NWListener.Service(name: Self.serviceName(code, rotating: true), type: Self.serviceType)
+            self.refreshDiscovery(server, code: code, token: token)
+        }
+        discoveryTimer = work
+        let delay = 300 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 300) + 0.1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func acceptCandidate(_ peer: NWConnection, token: UUID, code: String) {
+        let id = UUID()
+        let attempt = Wire()
+        candidates[id] = attempt
+        var lastState = "연결이 종료되었습니다. 다시 연결하세요."
+        attempt.onState = { [weak self, weak attempt] message in
+            lastState = message
+            guard let self, let attempt, self.generation == token, self.authenticatedPeer === attempt else { return }
+            self.onState(message)
+        }
+        attempt.onMessage = { [weak self, weak attempt] data in
+            guard let self, let attempt, self.generation == token, self.authenticatedPeer === attempt else { return }
+            self.onMessage(data)
+        }
+        attempt.onFailure = { [weak self, weak attempt] in
+            guard let self, let attempt, self.generation == token else { return }
+            if self.authenticatedPeer === attempt { self.fail(lastState) }
+            else {
+                self.candidates.removeValue(forKey: id)
+                #if WIRE_TEST
+                self.rejected(lastState)
+                #endif
+            }
+        }
+        attempt.onConnected = { [weak self, weak attempt] connected in
+            guard connected, let self, let attempt, self.generation == token,
+                  self.candidates[id] === attempt, self.authenticatedPeer == nil else { return }
+            self.authenticatedPeer = attempt
+            self.candidates.removeValue(forKey: id)
+            let others = Array(self.candidates.values)
+            self.candidates.removeAll()
+            others.forEach { $0.close() }
+            self.listener?.cancel(); self.listener = nil
+            self.discoveryTimer?.cancel(); self.discoveryTimer = nil
+            self.pairingKey = attempt.pairingKey
+            self.verificationCode = attempt.verificationCode
+            self.ready = true
+            self.onState("보안 연결됨")
+            guard self.generation == token else { return }
+            self.onConnected(true)
+        }
+        attempt.attach(peer, token: attempt.generation, role: .host, code: code)
+    }
+
+    static func parameters(code: String) -> NWParameters {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         let key = Data(SHA256.hash(data: Data(("VoiceRemote TLS PSK v1:" + code).utf8)))
@@ -152,18 +253,20 @@ final class Wire {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let parameters = NWParameters(tls: tls, tcp: tcp)
+        #if WIRE_TEST
+        parameters.requiredInterfaceType = .loopback
+        #else
         parameters.includePeerToPeer = true
+        #endif
         return parameters
     }
 
     private func attach(_ peer: NWConnection, token: UUID, role: SecureChannel.Role, code: String) {
         connection = peer
         channel = SecureChannel(role: role, code: code)
-        // A single accepted peer owns this attempt; release the listener's code.
-        listener?.cancel(); listener = nil
         onState("보안 연결 확인 중")
-        peer.stateUpdateHandler = { [weak self] state in
-            guard let self, self.generation == token, self.connection === peer else { return }
+        peer.stateUpdateHandler = { [weak self, weak peer] state in
+            guard let self, let peer, self.generation == token, self.connection === peer else { return }
             switch state {
             case .ready:
                 guard let channel = self.channel else { return }
@@ -269,6 +372,22 @@ final class Wire {
         close()
         onState(message)
         onFailure()
+    }
+}
+
+/// Fixed resource budget shared by all unauthenticated host attempts. Uses monotonic
+/// time in production; explicit time permits offline boundary tests.
+struct HandshakeAdmission {
+    private var windowStart: TimeInterval?
+    private var accepted = 0
+    mutating func admit(at now: TimeInterval, pending: Int) -> Bool {
+        if windowStart == nil || now - windowStart! >= 10 {
+            windowStart = now
+            accepted = 0
+        }
+        guard pending < 4, accepted < 12 else { return false }
+        accepted += 1
+        return true
     }
 }
 

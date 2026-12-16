@@ -114,6 +114,7 @@ class Remote:ObservableObject {
                     enrollmentDeadline=nil
                     failures=0
                     last=Date();status="대기 중";send("ping")
+                    send("discovery-rotation-v1")
                 }
                 return
             }

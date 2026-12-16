@@ -28,8 +28,10 @@ The containing application handles signing, embedding, installation, and user-fa
 Audio storage is fixed at 32768 stereo frames. The maximum callback size is 16384 frames.
 Samples are indexed by the HAL sample timestamp, so missing frames and overwritten timestamps
 are silence, never a repeated ring-buffer cycle. Independent readers can read the same time.
-An atomic generation invalidates all previous samples on final stop, first start, or stream
-activation changes. Atomic audio payloads and sequence checks prevent torn stereo pairs and C++
+An atomic generation invalidates all previous samples on every observed client start/stop/removal and stream
+activation change, including when other clients keep the device running. Duplicate
+starts remain idempotent. Each observed transition invalidates previously published
+samples, reducing residual audio when a consumer joins or a producer leaves. Atomic audio payloads and sequence checks prevent torn stereo pairs and C++
 data races. Callbacks allocate nothing, acquire no mutex, and never spin or retry. An unexpected
 overlapping output writer drops its buffer instead of blocking. Control-plane start/stop uses
 a mutex and supports up to 256 simultaneously started clients.
@@ -61,7 +63,7 @@ The SDK gives `AddDeviceClient` a client ID, PID, and bundle ID; `StartIO` recei
 that registered client ID. For nonzero IDs this driver permits starts only for
 `com.leeslab.voiceRemote.bridge`, `com.openai.sky.dive`, and `com.apple.replayd`.
 Unknown registrations, missing bundle IDs, invalid PIDs, and other applications
-cannot start client-specific IO. Removal revokes the registration.
+cannot start client-specific IO. Removal revokes the registration. For nonzero IDs, each audio callback checks the active client list with lock-free atomic reads. Inactive clients receive silence and their writes are discarded.
 
 The SDK reserves client ID 0 for the host's own requests. Host-owned shared IO
 remains supported, including `ReadInput` and mixed `WriteMix` callbacks. This
@@ -71,3 +73,8 @@ process/signature checks remain required. Sandbox-sensitive Security calls and
 client HAL API calls are deliberately absent from the driver. Host tests exercise
 admission without installing a driver; actual HAL client-ID behavior and app
 compatibility require separate device validation before deployment.
+
+Changes within a host-owned shared IO session may not produce a per-client lifecycle
+callback. In-flight callbacks and samples already delivered to HAL or an application
+cannot be recalled. Generation invalidation reduces residual buffered audio; it does
+not authenticate bundle metadata or eliminate the observation window.

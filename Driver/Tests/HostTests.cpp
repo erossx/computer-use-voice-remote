@@ -52,11 +52,11 @@ template<typename T> OSStatus set(AudioObjectID object, AudioObjectPropertySelec
     auto a = address(selector);
     return (*driver)->SetPropertyData(driver, object, 0, &a, 0, nullptr, sizeof(value), &value);
 }
-OSStatus io(bool reading, double time, std::vector<float> &data, bool validTime = true) {
+OSStatus io(bool reading, double time, std::vector<float> &data, bool validTime = true, UInt32 client = 10) {
     AudioServerPlugInIOCycleInfo cycle{};
     cycle.mInputTime.mSampleTime = cycle.mOutputTime.mSampleTime = time;
     cycle.mInputTime.mFlags = cycle.mOutputTime.mFlags = validTime ? kAudioTimeStampSampleTimeValid : 0;
-    return (*driver)->DoIOOperation(driver, device, reading ? input : output, 10,
+    return (*driver)->DoIOOperation(driver, device, reading ? input : output, client,
         reading ? kAudioServerPlugInIOOperationReadInput : kAudioServerPlugInIOOperationWriteMix,
         UInt32(data.size() / 2), &cycle, data.data(), nullptr);
 }
@@ -166,7 +166,7 @@ void audioAndLifecycle() {
                                         &will, &inPlace) == noErr && will && inPlace);
     assert(io(false, 1000, source) == noErr);
     assert(io(true, 1000, received) == noErr && received == source);
-    assert(io(true, 1000, second) == noErr && second == source); // independent reader
+    assert(io(true, 1000, second, true, 20) == noErr && second == source); // independent reader
     assert(io(true, 1256, received) == noErr);
     silence(received); // no repeats when the producer stops sending
     assert(io(true, 1000 + skydive::Loopback::capacity, received) == noErr);
@@ -209,12 +209,20 @@ void audioAndLifecycle() {
     assert((*driver)->StopIO(driver, device, 10) == noErr);
     assert(get<UInt32>(device, kAudioDevicePropertyDeviceIsRunning) == 1);
     assert((*driver)->StopIO(driver, device, 10) != noErr); // no count underflow
-    assert(io(false, 1000, source) == noErr);
-    assert(io(true, 1000, received) == noErr && received == source);
+    assert(io(false, 1000, source) == noErr); // stopped client's write is discarded
+    assert(io(true, 1000, received, true, 20) == noErr);
+    silence(received);
+    assert(io(false, 1000, source, true, 20) == noErr);
+    for (UInt32 inactive : {10u, 30u, 999u}) {
+        received = source;
+        assert(io(true, 1000, received, true, inactive) == noErr);
+        silence(received);
+    }
+    assert(io(true, 1000, received, true, 20) == noErr && received == source);
     assert((*driver)->StopIO(driver, device, 20) == noErr);
     assert(get<UInt32>(device, kAudioDevicePropertyDeviceIsRunning) == 0);
     assert((*driver)->StartIO(driver, device, 30) == noErr);
-    assert(io(true, 1000, received) == noErr);
+    assert(io(true, 1000, received, true, 30) == noErr);
     silence(received); // restart excludes the previous session
     assert((*driver)->StopIO(driver, device, 30) == noErr);
     std::vector<float> oversized((skydive::Loopback::maximumFrames + 1) * 2, 9);
@@ -222,6 +230,33 @@ void audioAndLifecycle() {
     AudioServerPlugInIOCycleInfo cycle{};
     assert((*driver)->DoIOOperation(driver, device, input, 10, kAudioServerPlugInIOOperationWriteMix,
                                     0, &cycle, nullptr, nullptr) != noErr);
+}
+
+void clientBoundaryPrivacy() {
+    std::vector<float> source(128, 0.25f), received(128, 9);
+    const auto shared = kAudioServerPlugInHostClientID;
+    assert((*driver)->StartIO(driver, device, shared) == noErr);
+    assert(io(false, 2000, source, true, shared) == noErr);
+    assert(io(true, 2000, received, true, shared) == noErr && received == source);
+    assert((*driver)->StartIO(driver, device, 10) == noErr);
+    assert(io(true, 2000, received, true, shared) == noErr);
+    silence(received); // joining while host remains running excludes earlier audio
+    assert(io(false, 2000, source, true, shared) == noErr);
+    assert((*driver)->StartIO(driver, device, 10) == noErr);
+    assert(io(true, 2000, received, true, shared) == noErr && received == source);
+    assert((*driver)->StopIO(driver, device, 10) == noErr);
+    assert(io(true, 2000, received, true, shared) == noErr);
+    silence(received); // partial stop invalidates even with the shared host active
+    assert((*driver)->StartIO(driver, device, 20) == noErr);
+    assert(io(false, 2000, source, true, shared) == noErr);
+    AudioServerPlugInClientInfo reader{20, 1000, true, CFSTR("com.openai.sky.dive")};
+    assert((*driver)->RemoveDeviceClient(driver, device, &reader) == noErr);
+    assert(io(true, 2000, received, true, shared) == noErr);
+    silence(received); // removal without a matching stop also clears old audio
+    assert(get<UInt32>(device, kAudioDevicePropertyDeviceIsRunning) == 1);
+    assert(io(false, 2100, source, true, shared) == noErr);
+    assert(io(true, 2100, received, true, shared) == noErr && received == source);
+    assert((*driver)->StopIO(driver, device, shared) == noErr);
 }
 
 void concurrentRing() {
@@ -280,6 +315,7 @@ int main(int argc, char **argv) {
     properties();
     admission();
     audioAndLifecycle();
+    clientBoundaryPrivacy();
     concurrentRing();
     (*driver)->Release(driver);
     (*driver)->Release(driver);

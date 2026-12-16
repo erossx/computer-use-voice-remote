@@ -1,4 +1,4 @@
-// macOS: swiftc -swift-version 5 Shared/Wire.swift Tests/WireGuardTest.swift -o /tmp/VoiceRemoteWireGuardTest && /tmp/VoiceRemoteWireGuardTest
+// macOS: swiftc -D WIRE_TEST -swift-version 5 Shared/Wire.swift Tests/WireGuardTest.swift -o /tmp/VoiceRemoteWireGuardTest && /tmp/VoiceRemoteWireGuardTest
 // Local synthetic peers and fresh disposable secrets only. No application is launched.
 import Foundation
 import Network
@@ -12,7 +12,7 @@ struct WireGuardTest {
     static func main() {
         setbuf(stdout, nil)
         DispatchQueue.main.async {
-            scenarios = [.silentHandshake, .legacyRecord, .oversizedHello, .partialRecord].map { Scenario($0) }
+            scenarios = [.silentHandshake, .legacyRecord, .oversizedHello, .partialRecord, .concurrent].map { Scenario($0) }
             scenarios.forEach { $0.start() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 18) { fail("guard test timeout") }
@@ -22,16 +22,16 @@ struct WireGuardTest {
     static func success(_ kind: Scenario.Kind) {
         print("PASS: \(kind.rawValue)")
         passed += 1
-        if passed == 4 { exit(0) }
+        if passed == scenarios.count { exit(0) }
     }
 }
 
 final class Scenario {
-    enum Kind: String { case silentHandshake, legacyRecord, oversizedHello, partialRecord }
+    enum Kind: String { case silentHandshake, legacyRecord, oversizedHello, partialRecord, concurrent }
     let kind: Kind
     let host = Wire()
     let code = UUID().uuidString
-    var browser: NWBrowser?
+    let validPeer = Wire()
     var raw: NWConnection?
     var channel: SecureChannel?
     var connected = false
@@ -39,59 +39,71 @@ final class Scenario {
     var status = ""
     init(_ kind: Kind) { self.kind = kind }
     func start() {
-        host.onState = { [weak self] in self?.status = $0 }
+        host.onState = { [weak self] message in
+            guard let self else { return }
+            self.status = message
+            if self.raw == nil, let port = self.host.testPort { self.connect(port) }
+        }
         host.onConnected = { [weak self] value in
             guard let self, value else { return }
-            guard self.kind == .partialRecord else { WireGuardTest.fail("unconfirmed peer connected: \(self.kind)") }
+            guard self.kind == .partialRecord || self.kind == .concurrent else { WireGuardTest.fail("unconfirmed peer connected: \(self.kind)") }
             self.connected = true
         }
-        host.onMessage = { _ in WireGuardTest.fail("unverified application payload delivered") }
+        host.onMessage = { [weak self] data in
+            guard let self, self.kind == .concurrent, self.connected,
+                  self.host.verificationCode == self.validPeer.verificationCode,
+                  !self.host.verificationCode.isEmpty, data == Data("verified".utf8)
+            else { WireGuardTest.fail("unverified application payload delivered") }
+            self.finish()
+        }
         host.onFailure = { [weak self] in
             guard let self, !self.completed else { return }
-            self.completed = true
+            guard self.kind == .partialRecord, self.connected,
+                  self.status.contains("데이터 수신 시간이 초과") else {
+                WireGuardTest.fail("unexpected session failure for \(self.kind): \(self.status)")
+            }
+            self.verifyCleanup()
+        }
+        host.rejected = { [weak self] reason in
+            guard let self, !self.completed else { return }
             let expected: String
             switch self.kind {
             case .silentHandshake: expected = "연결 시간이 초과"
-            case .partialRecord:
-                guard self.connected else { WireGuardTest.fail("partial record did not reach confirmed session") }
-                expected = "데이터 수신 시간이 초과"
             case .legacyRecord: expected = "보안 확인에 실패"
             case .oversizedHello: expected = "올바르지 않은 데이터"
+            default: WireGuardTest.fail("unexpected rejection for \(self.kind): \(reason)")
             }
-            guard self.status.contains(expected) else { WireGuardTest.fail("unexpected failure for \(self.kind): \(self.status)") }
-            guard self.host.pairingKey == nil, self.host.verificationCode.isEmpty else { WireGuardTest.fail("failed peer retains enrollment") }
-            self.browser?.cancel(); self.raw?.cancel()
-            WireGuardTest.success(self.kind)
+            guard self.host.testPort != nil, reason.contains(expected) else {
+                WireGuardTest.fail("unexpected rejection or listener loss for \(self.kind): \(reason)")
+            }
+            self.verifyCleanup()
         }
         host.host(code: code)
-        let serviceName = "VoiceRemote-" + SHA256.hash(data: Data(("discovery:" + code).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        let search = NWBrowser(for: .bonjour(type: "_vremic._tcp", domain: nil), using: .tcp)
-        browser = search
-        search.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let self, self.raw == nil, let result = results.first(where: {
-                if case let .service(name, _, _, _) = $0.endpoint { return name == serviceName }; return false
-            }) else { return }
-            self.connect(result.endpoint)
-            search.cancel()
-        }
-        search.start(queue: .main)
     }
-    func connect(_ endpoint: NWEndpoint) {
-        let tls = NWProtocolTLS.Options()
-        let options = tls.securityProtocolOptions
-        let key = Data(SHA256.hash(data: Data(("VoiceRemote TLS PSK v1:" + code).utf8)))
-        let identity = Data("VoiceRemote-v1".utf8)
-        key.withUnsafeBytes { keyBytes in identity.withUnsafeBytes { identityBytes in
-            sec_protocol_options_add_pre_shared_key(options, DispatchData(bytes: keyBytes) as __DispatchData, DispatchData(bytes: identityBytes) as __DispatchData)
-        } }
-        sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
-        sec_protocol_options_set_max_tls_protocol_version(options, .TLSv12)
-        sec_protocol_options_append_tls_ciphersuite(options, tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))!)
-        let peer = NWConnection(to: endpoint, using: NWParameters(tls: tls))
+    func verifyCleanup() {
+        guard host.pairingKey == nil, host.verificationCode.isEmpty else { WireGuardTest.fail("failed peer retains enrollment") }
+        finish()
+    }
+    func finish() {
+        guard !completed else {return}
+        completed = true
+        raw?.cancel()
+        validPeer.close()
+        host.close()
+        WireGuardTest.success(kind)
+    }
+    func connect(_ port: NWEndpoint.Port) {
+        let peer = NWConnection(host:"127.0.0.1",port:port,using:Wire.parameters(code:code))
         raw = peer
         peer.stateUpdateHandler = { [weak self] state in
             guard let self, case .ready = state else { return }
             switch self.kind {
+            case .concurrent:
+                Wire.testJoinPort = self.host.testPort
+                self.validPeer.onConnected = { [weak self] ready in
+                    if ready { self?.validPeer.send(Data("verified".utf8)) }
+                }
+                self.validPeer.join(code:self.code)
             case .silentHandshake: break
             case .legacyRecord: self.send(Data([0, 0, 0, 3, 1, 2, 3]))
             case .oversizedHello: self.send(Data([0, 0, 0, 102]))

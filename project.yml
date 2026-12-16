@@ -5,7 +5,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.2"
+    MARKETING_VERSION: "1.2.1"
     CURRENT_PROJECT_VERSION: 1
 targets:
   VoiceRemote:
@@ -16,7 +16,7 @@ targets:
     settings:
       PRODUCT_NAME: Airo
       PRODUCT_BUNDLE_IDENTIFIER: org.example.airo.phone
-      CURRENT_PROJECT_VERSION: 10
+      CURRENT_PROJECT_VERSION: 11
       TARGETED_DEVICE_FAMILY: "1"
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
@@ -57,7 +57,7 @@ targets:
       path: Mac/Info.plist
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
-        CFBundleVersion: "16"
+        CFBundleVersion: "19"
         CFBundleDisplayName: Airo
         NSMicrophoneUsageDescription: AirPods 리모컨을 켜고 버튼을 누르면 AirPods 마이크 소리를 Skydive로 전달합니다.
         NSLocalNetworkUsageDescription: 아이폰 리모컨에 연결합니다.

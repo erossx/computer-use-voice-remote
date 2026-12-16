@@ -17,8 +17,18 @@ func activeInputs() -> [UInt32]? { captured ? [123] : [] }
 func capturing(_ device: UInt32) -> Bool { captured }
 @discardableResult func press(_ names: [String]) -> Bool { actions += names; return true }
 func selectInput(_ device: UInt32) -> Bool { currentInput = device; return true }
-func ids(_ object: UInt32, _ key: AudioObjectPropertySelector) -> [UInt32]? {
+let input = kAudioObjectPropertyScopeInput
+enum VirtualMic { static let uid = "airo" }
+var present: [UInt32] = [10, 11, 123]
+var otherReader = false
+func getName(_ id: UInt32, _ key: AudioObjectPropertySelector) -> String { id == 123 ? "airo" : "mic-\(id)" }
+func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [UInt32]? {
     switch key {
+    case kAudioHardwarePropertyDevices: return present
+    case kAudioDevicePropertyTransportType: return object == 10 ? [kAudioDeviceTransportTypeBuiltIn] : [kAudioDeviceTransportTypeBluetooth]
+    case kAudioHardwarePropertyProcessObjectList: return [88]
+    case kAudioProcessPropertyIsRunningInput: return [otherReader ? 1 : 0]
+    case kAudioProcessPropertyDevices: return [123]
     case kAudioDevicePropertyDeviceIsRunningSomewhere: return [0]
     case kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice: return [22]
     default: return [1]
@@ -44,6 +54,31 @@ enum AudioGuard {
 }
 @main struct SessionPrivacyTests {
     static func main() {
+        let suite=UUID().uuidString
+        let prefs=UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let recovery=InputRecovery(defaults:prefs)
+        currentInput=123
+        precondition(recovery.restore() && currentInput==10)
+        recovery.remember(11)
+        currentInput=123
+        precondition(InputRecovery(defaults:prefs).restore() && currentInput==11)
+        recovery.remember(11)
+        present=[10,123]
+        currentInput=123
+        otherReader=true
+        precondition(!recovery.restore() && currentInput==123)
+        otherReader=false
+        precondition(recovery.restore() && currentInput==10)
+        present=[10,11,123]
+        recovery.remember(10)
+        currentInput=11
+        precondition(recovery.restore() && currentInput==11)
+        currentInput=123
+        let stale=Session()
+        stale.tick()
+        precondition(currentInput==10)
+        print("PASS input recovery: startup, saved UID, disconnected input, recording guard, manual changes")
         let locked = Session()
         locked.screenUnlocked = false
         locked.receive(Data("on".utf8))

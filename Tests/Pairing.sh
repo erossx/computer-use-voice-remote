@@ -58,6 +58,7 @@ func test() throws {
   print("FAIL",label,mac.link,phone.status); throw NSError(domain:"pairing",code:1)
  }
  func both()->Bool {mac.paired && phone.connected && phone.registered}
+ try wait("local listener ready"){mac.wire.testPort != nil}
  let invitation=mac.code
  phone.code=invitation;phone.join()
  try wait("verification pending"){!mac.verification.isEmpty && phone.verification==mac.verification}
@@ -68,6 +69,7 @@ func test() throws {
  try wait("peer approved"){mac.phoneApproved && !mac.paired}
  mac.approve()
  try wait("pair",both)
+ try wait("negotiate discovery after approval"){mac.rotatesDiscovery}
  let macKey=try macStore.load(), phoneKey=try phoneStore.load()
  precondition(macKey?.legacy == false && macKey?.key==phoneKey?.key && phoneKey?.key != invitation && mac.code.isEmpty && phone.code.isEmpty)
  print("PASS invitation replaced with distinct saved credential")
@@ -96,9 +98,9 @@ func test() throws {
  let before=mac.code
  phone.forget();mac.reset()
  let deleted=try phoneStore.load()==nil
- try wait("unpair and rotate"){deleted && !phone.registered && !phone.connected && before != mac.code}
+ try wait("unpair and rotate"){deleted && !mac.rotatesDiscovery && !phone.registered && !phone.connected && before != mac.code}
 }
 try test()
 ''')
 PY
-swiftc Shared/*.swift .build/main.swift -o .build/pairtest && .build/pairtest
+swiftc -D WIRE_TEST Shared/*.swift .build/main.swift -o .build/pairtest && .build/pairtest

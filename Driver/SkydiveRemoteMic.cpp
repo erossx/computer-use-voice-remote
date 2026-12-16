@@ -24,7 +24,9 @@ std::atomic<UInt32> references{1};
 std::atomic<UInt32> runningCount{0};
 std::atomic<UInt32> inputActive{1}, outputActive{1};
 std::mutex controlMutex;
-std::array<UInt32, maxClients> runningClients{};
+// The realtime callback never locks the control mutex.
+static_assert(std::atomic<UInt32>::is_always_lock_free);
+std::array<std::atomic<UInt32>, maxClients> runningClients{};
 struct ClientAdmission { UInt32 id = 0; pid_t pid = 0; bool allowed = false; };
 std::array<ClientAdmission, maxClients> admittedClients{};
 UInt64 clockAnchor = 0;
@@ -341,9 +343,9 @@ OSStatus removeDeviceClient(AudioServerPlugInDriverRef ref, AudioObjectID id,
     const UInt32 count = runningCount.load();
     for (UInt32 i = 0; i < count; ++i) {
         if (runningClients[i] != info->mClientID) continue;
-        runningClients[i] = runningClients[count - 1];
+        runningClients[i] = runningClients[count - 1].load();
         runningCount.store(count - 1);
-        if (count == 1) loopback.invalidate();
+        loopback.invalidate();
         break;
     }
     return noErr;
@@ -432,7 +434,9 @@ OSStatus startIO(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client
     for (UInt32 i = 0; i < count; ++i)
         if (runningClients[i] == client) return noErr;
     if (count == maxClients) return kAudioHardwareIllegalOperationError;
-    if (!count) loopback.invalidate();
+    // A newly observed consumer must not inherit buffered audio from before
+    // its start. Shared host callbacks remain supported, not exclusive.
+    loopback.invalidate();
     runningClients[count] = client;
     runningCount.store(count + 1);
     return noErr;
@@ -443,9 +447,9 @@ OSStatus stopIO(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client)
     const UInt32 count = runningCount.load();
     for (UInt32 i = 0; i < count; ++i) {
         if (runningClients[i] != client) continue;
-        runningClients[i] = runningClients[count - 1];
+        runningClients[i] = runningClients[count - 1].load();
         runningCount.store(count - 1);
-        if (count == 1) loopback.invalidate();
+        loopback.invalidate();
         return noErr;
     }
     return kAudioHardwareIllegalOperationError;
@@ -478,7 +482,7 @@ OSStatus beginEnd(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32, UInt
     return frames <= skydive::Loopback::maximumFrames ? noErr : kAudioHardwareIllegalOperationError;
 }
 OSStatus doIO(AudioServerPlugInDriverRef ref, AudioObjectID id, AudioObjectID streamID,
-              UInt32, UInt32 operation, UInt32 frames,
+              UInt32 client, UInt32 operation, UInt32 frames,
               const AudioServerPlugInIOCycleInfo *cycle, void *buffer, void *) {
     if (!valid(ref) || id != deviceID) return kAudioHardwareBadObjectError;
     const bool reading = operation == kAudioServerPlugInIOOperationReadInput;
@@ -495,7 +499,15 @@ OSStatus doIO(AudioServerPlugInDriverRef ref, AudioObjectID id, AudioObjectID st
         !skydive::Loopback::frameTime(time.mSampleTime, frames, first))
         return noErr; // clock resynchronization and pre-roll are silent
     const uint64_t epoch = loopback.epoch();
-    if (!runningCount.load() || !inputActive.load() || !outputActive.load()) return noErr;
+    const auto count = runningCount.load();
+    if (!count || !inputActive.load() || !outputActive.load()) return noErr;
+    // Host-owned mixed IO may use ID zero independently of the initiating
+    // StartIO client. For a specific client, require a live admission.
+    if (client != kAudioServerPlugInHostClientID) {
+        UInt32 i = 0;
+        while (i < count && runningClients[i].load() != client) ++i;
+        if (i == count || epoch != loopback.epoch()) return noErr;
+    }
     if (reading) loopback.read(first, frames, static_cast<float *>(buffer), epoch);
     else loopback.write(first, frames, static_cast<const float *>(buffer), epoch);
     return noErr;
