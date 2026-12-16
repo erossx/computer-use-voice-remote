@@ -95,8 +95,10 @@ bool has(AudioObjectID id, const AudioObjectPropertyAddress *address) {
             case kAudioDevicePropertyZeroTimeStampPeriod:
             case kAudioDevicePropertyClockAlgorithm:
             case kAudioDevicePropertyClockIsStable:
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270300
             case kAudioDevicePropertyWantsControlsRestored:
             case kAudioDevicePropertyWantsStreamFormatsRestored:
+#endif
                 return scope == kAudioObjectPropertyScopeGlobal;
             default: return false;
         }
@@ -220,8 +222,10 @@ OSStatus property(AudioObjectID id, const AudioObjectPropertyAddress &a,
         case kAudioDevicePropertyIsHidden:
         case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset:
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270300
         case kAudioDevicePropertyWantsControlsRestored:
         case kAudioDevicePropertyWantsStreamFormatsRestored:
+#endif
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: return out.scalar<UInt32>(0);
         case kAudioDevicePropertyDeviceIsAlive:
         case kAudioDevicePropertyClockIsStable:
