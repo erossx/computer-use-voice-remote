@@ -1,0 +1,42 @@
+name: MacRemote
+options:
+  developmentLanguage: en
+settings:
+  base:
+    DEVELOPMENT_TEAM: HMYZQC543K
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: 1
+targets:
+  VoiceBridge:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources: [Mac, Shared]
+    postBuildScripts:
+      - name: Embed signed virtual microphone
+        script: |
+          /bin/bash "$SRCROOT/Scripts/EmbedMic.sh"
+        basedOnDependencyAnalysis: false
+    settings:
+      PRODUCT_NAME: Nimvoca
+      PRODUCT_BUNDLE_IDENTIFIER: com.leeslab.voiceRemote.bridge
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ENABLE_APP_SANDBOX: NO
+      ENABLE_USER_SCRIPT_SANDBOXING: NO
+      ENABLE_HARDENED_RUNTIME: YES
+      CODE_SIGN_ENTITLEMENTS: Mac/VoiceBridge.entitlements
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      CODE_SIGN_STYLE: Manual
+      CODE_SIGN_IDENTITY: Developer ID Application
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "15"
+        CFBundleDisplayName: Nimvoca
+        NSMicrophoneUsageDescription: AirPods 리모컨을 켜고 버튼을 누르면 AirPods 마이크 소리를 Skydive로 전달합니다.
+        NSLocalNetworkUsageDescription: 아이폰 리모컨에 연결합니다.
+        NSBonjourServices: [_vremic._tcp]
+        LSUIElement: true

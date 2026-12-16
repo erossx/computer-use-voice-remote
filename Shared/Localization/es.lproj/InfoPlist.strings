@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "Al empezar a hablar, el audio del micrófono de los AirPods o del iPhone se envía a Skydive en el Mac.";
+"NSCameraUsageDescription" = "Escanear el código QR de enlace que aparece en el Mac.";
+"NSLocalNetworkUsageDescription" = "Conectar el iPhone y el Mac en la misma red para intercambiar audio de voz y señales de botones.";

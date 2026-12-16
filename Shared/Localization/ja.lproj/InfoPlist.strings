@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "話し始めると、AirPodsまたはiPhoneのマイク音声をMacのSkydiveに送信します。";
+"NSCameraUsageDescription" = "Macに表示された接続用QRコードを読み取ります。";
+"NSLocalNetworkUsageDescription" = "同じネットワークのiPhoneとMacを接続し、音声とボタン信号を送受信します。";

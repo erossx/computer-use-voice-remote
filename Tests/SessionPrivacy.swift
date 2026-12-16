@@ -1,0 +1,94 @@
+// Isolated Session harness: never calls HAL, Skydive, or microphone APIs.
+import Foundation
+import CoreAudio
+
+var macSessionUnlocked = true
+let sys: UInt32 = 1
+let diveID = "com.example.no-running-app"
+var currentInput: UInt32 = 10
+var virtualMicID: UInt32 = 123
+var captured = false
+var actions: [String] = []
+func airPodsInput() -> UInt32? { 456 }
+func canControlSkydive() -> Bool { true }
+func menuItems() -> [String] { captured ? ["Stop Voice"] : ["Start Voice"] }
+func name(_ value: String) -> String { value }
+func activeInputs() -> [UInt32]? { captured ? [123] : [] }
+func capturing(_ device: UInt32) -> Bool { captured }
+@discardableResult func press(_ names: [String]) -> Bool { actions += names; return true }
+func selectInput(_ device: UInt32) -> Bool { currentInput = device; return true }
+func ids(_ object: UInt32, _ key: AudioObjectPropertySelector) -> [UInt32]? {
+    switch key {
+    case kAudioDevicePropertyDeviceIsRunningSomewhere: return [0]
+    case kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice: return [22]
+    default: return [1]
+    }
+}
+final class Sink {
+    static var starts = 0, pushes = 0, stops = 0
+    func start(device: UInt32) throws { Self.starts += 1 }
+    func stop() { Self.stops += 1 }
+    func push(_ data: Data) { Self.pushes += 1 }
+}
+final class AirInput {
+    static var starts = 0, stops = 0
+    func start(device: UInt32, sink: Sink) throws { precondition(device == 456); Self.starts += 1 }
+    func stop() { Self.stops += 1 }
+}
+enum AudioGuard {
+    enum Verdict { case safe, unexpectedClient, unverifiable
+        var message: String { "privacy stop" }
+    }
+    static var verdict = Verdict.safe
+    static func check(device: UInt32, requireWriter: Bool) -> Verdict { verdict }
+}
+@main struct SessionPrivacyTests {
+    static func main() {
+        let locked = Session()
+        locked.screenUnlocked = false
+        locked.receive(Data("on".utf8))
+        precondition(locked.phase == .idle && Sink.starts == 0)
+        locked.screenUnlocked = true
+        macSessionUnlocked = false
+        locked.receive(Data("on".utf8))
+        precondition(locked.phase == .idle && Sink.starts == 0)
+        macSessionUnlocked = true
+        AudioGuard.verdict = .unverifiable
+        locked.receive(Data("on".utf8))
+        precondition(locked.phase == .idle && Sink.starts == 0)
+        AudioGuard.verdict = .safe
+        let phone = Session()
+        phone.receive(Data("on".utf8))
+        precondition(phone.phase == .routing)
+        Thread.sleep(forTimeInterval: 0.36)
+        phone.tick()
+        precondition(phone.phase == .starting)
+        captured = true
+        phone.tick()
+        precondition(phone.phase == .live)
+        phone.receive(Data([0,1,2]))
+        precondition(Sink.pushes == 1)
+        AudioGuard.verdict = .unexpectedClient
+        phone.receive(Data([0,1,2]))
+        precondition(phone.phase == .stopping && Sink.pushes == 1 && Sink.stops > 0)
+        captured = false
+        currentInput = 10
+        AudioGuard.verdict = .safe
+        let direct = Session()
+        direct.toggleDirect()
+        precondition(direct.phase == .routing && direct.direct)
+        Thread.sleep(forTimeInterval: 0.81)
+        direct.tick()
+        precondition(direct.phase == .starting && AirInput.starts == 1)
+        direct.screenUnlocked = false
+        precondition(direct.phase == .stopping && AirInput.stops == 1)
+        // Polling covers missed console notifications in addition to the setter.
+        currentInput = 10
+        let missed = Session()
+        missed.receive(Data("on".utf8))
+        macSessionUnlocked = false
+        missed.tick()
+        precondition(missed.phase == .stopping)
+        print("PASS session privacy: locked starts, unknown state, live foreign client, direct AirPods, missed lock event")
+    }
+}
