@@ -52,8 +52,17 @@ struct InputRecovery {
         for p in processes {
             guard let running = ids(p, kAudioProcessPropertyIsRunningInput), running == [0] || running == [1] else { return false }
             if running == [1] {
-                guard let inputs = ids(p, kAudioProcessPropertyDevices, input), !inputs.isEmpty,
-                      !inputs.contains(0), !inputs.contains(selected) || settingsMeter(p) else { return false }
+                guard let inputs = ids(p, kAudioProcessPropertyDevices, input), !inputs.isEmpty else { return false }
+                // Apply the same narrowly verified speaker-only exception as the live audio guard.
+                if inputs.contains(0) {
+                    guard ids(p, kAudioProcessPropertyIsRunningOutput) == [1],
+                          let pid = ids(p, kAudioProcessPropertyPID), pid.count == 1, pid[0] > 0,
+                          let outputs = ids(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput),
+                          AudioGuard.speakerReference(pid: pid[0], bundle: getName(p, kAudioProcessPropertyBundleID),
+                                                      inputs: inputs, outputs: outputs, device: selected) else { return false }
+                    continue
+                }
+                guard !inputs.contains(selected) || settingsMeter(p) else { return false }
             }
         }
         guard currentInput == selected, selectInput(target) else { return false }

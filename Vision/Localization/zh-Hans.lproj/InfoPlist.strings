@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "开启语音输入后，Airo 会将 Vision Pro 麦克风的音频发送到已配对的 Mac。";
+"NSLocalNetworkUsageDescription" = "通过本地网络向 Mac 发送语音和控制信号。";

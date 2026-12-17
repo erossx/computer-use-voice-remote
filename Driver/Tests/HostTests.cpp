@@ -54,7 +54,8 @@ template<typename T> OSStatus set(AudioObjectID object, AudioObjectPropertySelec
 }
 OSStatus io(bool reading, double time, std::vector<float> &data, bool validTime = true, UInt32 client = 10) {
     AudioServerPlugInIOCycleInfo cycle{};
-    cycle.mInputTime.mSampleTime = cycle.mOutputTime.mSampleTime = time;
+    cycle.mOutputTime.mSampleTime = time;
+    cycle.mInputTime.mSampleTime = time >= 0 ? time + skydive::Loopback::inputDelay : time;
     cycle.mInputTime.mFlags = cycle.mOutputTime.mFlags = validTime ? kAudioTimeStampSampleTimeValid : 0;
     return (*driver)->DoIOOperation(driver, device, reading ? input : output, client,
         reading ? kAudioServerPlugInIOOperationReadInput : kAudioServerPlugInIOOperationWriteMix,
@@ -72,6 +73,8 @@ void properties() {
     assert(get<UInt32>(input, kAudioStreamPropertyDirection) == 1);
     assert(get<UInt32>(output, kAudioStreamPropertyDirection) == 0);
     assert(get<UInt32>(input, kAudioStreamPropertyLatency) == 0);
+    assert(get<UInt32>(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeInput) == skydive::Loopback::inputDelay);
+    assert(get<UInt32>(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput) == 0);
     assert(get<AudioObjectID>(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput) == input);
     assert(get<AudioObjectID>(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput) == output);
     auto name = get<CFStringRef>(device, kAudioObjectPropertyName);
@@ -165,6 +168,12 @@ void audioAndLifecycle() {
     assert((*driver)->WillDoIOOperation(driver, device, 10, kAudioServerPlugInIOOperationReadInput,
                                         &will, &inPlace) == noErr && will && inPlace);
     assert(io(false, 1000, source) == noErr);
+    AudioServerPlugInIOCycleInfo early{};
+    early.mInputTime.mSampleTime = 1000;
+    early.mInputTime.mFlags = kAudioTimeStampSampleTimeValid;
+    assert((*driver)->DoIOOperation(driver, device, input, 20, kAudioServerPlugInIOOperationReadInput,
+            256, &early, received.data(), nullptr) == noErr);
+    silence(received);
     assert(io(true, 1000, received) == noErr && received == source);
     assert(io(true, 1000, second, true, 20) == noErr && second == source); // independent reader
     assert(io(true, 1256, received) == noErr);

@@ -2,6 +2,13 @@ import AVFoundation
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
+enum RemoteProfile: String, CaseIterable, Identifiable {
+    case iphone, visionPro
+    var id: String { rawValue }
+    var title: String { self == .iphone ? "iPhone" : "Vision Pro" }
+    var symbol: String { self == .iphone ? "iphone" : "visionpro" }
+}
+
 class Bridge: ObservableObject {
     let wire = Wire(), session = Session()
     private let headsetEnd = HeadsetEnd()
@@ -13,10 +20,12 @@ class Bridge: ObservableObject {
     func arm(_ enabled:Bool) {
         if enabled && (!unlocked || !macSessionUnlocked) {return}
         if enabled, AVCaptureDevice.authorizationStatus(for:.audio) != .authorized {
+            let epoch = profileEpoch
             AVCaptureDevice.requestAccess(for:.audio) { [weak self] ok in
                 DispatchQueue.main.async {
-                    if ok {self?.arm(true)}
-                    else {self?.status="시스템 설정에서 Airo 마이크 접근을 허용하세요"}
+                    guard let self, self.profileEpoch == epoch else {return}
+                    if ok {self.arm(true)}
+                    else {self.status="시스템 설정에서 Airo 마이크 접근을 허용하세요"}
                 }
             }
             return
@@ -36,11 +45,62 @@ class Bridge: ObservableObject {
         presses += 1
         session.toggleDirect()
     }
+    @Published private(set) var peakDB = -96
     @Published var status = "대기 중"
     @Published var link = "연결 준비 중"
     @Published var paired = false
     @Published var trusted = canControlSkydive()
-    private let store = PairStore()
+    @Published private(set) var profile = RemoteProfile(rawValue: UserDefaults.standard.string(forKey: "macRemoteProfile") ?? "") ?? .iphone
+    private var store: PairStore {
+        profile == .iphone ? PairStore() : PairStore(service: "kr.leeslab.VoiceRemote.pairing.visionPro")
+    }
+    var canSwitchProfile: Bool { unlocked && macSessionUnlocked && session.phase == .idle && !awaitingReceipt }
+    private var profileEpoch = UUID()
+    @Published private(set) var pairingCodeCopied = false
+    private var clipboardChangeCount: Int?
+    private var clipboardJob: DispatchWorkItem?
+
+    func selectProfile(_ next: RemoteProfile) {
+        guard next != profile, canSwitchProfile else { return }
+        profileEpoch = UUID()
+        retryJob?.cancel(); retryJob = nil
+        clearPairingClipboard()
+        wire.close() // invalidates Wire's pending callbacks before changing stores
+        profile = next
+        UserDefaults.standard.set(next.rawValue, forKey: "macRemoteProfile")
+        registered=false; migrating=false; paired=false; phoneApproved=false
+        credential=""; code=""; verification=""; expires=0; approvalDeadline=0
+        awaitingReceipt=false; rotatesDiscovery=false; storeError=false; failures=0
+        link="연결 준비 중"
+        restore()
+    }
+
+    func copyPairingCode() {
+        guard unlocked, macSessionUnlocked, session.phase == .idle, !registered,
+              verification.isEmpty, now < expires, UUID(uuidString: code) != nil else { return }
+        clearPairingClipboard()
+        let board = NSPasteboard.general
+        board.clearContents()
+        guard board.setString(code, forType: .string) else { return }
+        clipboardChangeCount = board.changeCount
+        pairingCodeCopied = true
+        let copiedAt = board.changeCount
+        let job = DispatchWorkItem { [weak self] in
+            guard let self, self.clipboardChangeCount == copiedAt else { return }
+            self.clearPairingClipboard()
+        }
+        clipboardJob = job
+        DispatchQueue.main.asyncAfter(deadline: .now()+90, execute: job)
+    }
+
+    private func clearPairingClipboard() {
+        clipboardJob?.cancel(); clipboardJob=nil
+        if let count=clipboardChangeCount, NSPasteboard.general.changeCount == count {
+            NSPasteboard.general.clearContents()
+        }
+        clipboardChangeCount=nil
+        pairingCodeCopied=false
+    }
     @Published private(set) var code = ""
     @Published private(set) var registered = false
     @Published private(set) var verification = ""
@@ -48,7 +108,9 @@ class Bridge: ObservableObject {
     @Published private(set) var unlocked = macSessionUnlocked
     // Old iPhones only discover the original service name. Opt in only after
     // receiving a capability on an authenticated, approved connection.
-    private let discoveryPreference = "pairedPeerRotatingDiscoveryV1"
+    private var discoveryPreference: String {
+        profile == .iphone ? "pairedPeerRotatingDiscoveryV1" : "pairedPeerRotatingDiscoveryV1.visionPro"
+    }
     private(set) var rotatesDiscovery = false
     private var credential = ""
     private var expires: TimeInterval = 0
@@ -129,13 +191,15 @@ class Bridge: ObservableObject {
             if registered {
                 finishRegistration()
             } else if now < expires && !wire.verificationCode.isEmpty {
+                clearPairingClipboard()
                 verification = wire.verificationCode
                 approvalDeadline = min(expires,now+90)
                 link = "등록 승인 대기 중"
             } else { reset() }
         }
         wire.onState = { [weak self] text in
-            if text != "보안 연결됨" { self?.link = text }
+            guard let self, text != "보안 연결됨" else { return }
+            self.link = self.profile == .visionPro ? text.replacingOccurrences(of: "iPhone", with: "Vision Pro") : text
         }
         wire.onFailure = { [weak self] in self?.retry() }
         observePrivacy()
@@ -151,6 +215,8 @@ class Bridge: ObservableObject {
             if available != ready {available = ready}
             if !ready && armed {arm(false)}
             session.tick()
+            let level = session.phase == .live ? Int(20 * log10(max(0.000016,session.consumePeak()))) : -96
+            if peakDB != level { peakDB = level }
             if paired && Date().timeIntervalSince(lastPing)>4 {wire.close();retry()}
             let next = canControlSkydive()
             if trusted != next {trusted = next}
@@ -173,6 +239,7 @@ class Bridge: ObservableObject {
             rotatesDiscovery=false
             try store.save(key)
             credential=key
+            clearPairingClipboard()
             verification=""
             code=""
             migrating=false
@@ -231,7 +298,9 @@ class Bridge: ObservableObject {
         if !allowed && session.direct {session.cancelDirect()}
         session.screenUnlocked=allowed
         if allowed {restore();return}
+        profileEpoch = UUID()
         retryJob?.cancel()
+        clearPairingClipboard()
         arm(false)
         wire.close()
         code=""; credential=""; verification=""
@@ -239,14 +308,17 @@ class Bridge: ObservableObject {
     }
     deinit {
         timer?.invalidate()
+        clipboardJob?.cancel()
+        if let count=clipboardChangeCount, NSPasteboard.general.changeCount == count { NSPasteboard.general.clearContents() }
         for (center,token) in observations {center.removeObserver(token)}
     }
 
     private var retryJob: DispatchWorkItem?
     func retry() {
         retryJob?.cancel()
+        let epoch = profileEpoch
         let job = DispatchWorkItem { [weak self] in
-            guard let self, self.unlocked, !self.paired, !self.credential.isEmpty else {return}
+            guard let self, self.profileEpoch == epoch, self.unlocked, !self.paired, !self.credential.isEmpty else {return}
             if !self.registered && !self.migrating {self.reset();return}
             self.wire.host(code:self.credential, rotating:self.rotatesDiscovery)
         }
@@ -255,7 +327,9 @@ class Bridge: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+Double(failures),execute:job)
     }
     func reset() {
-        guard unlocked else {return}
+        guard unlocked, session.phase == .idle else {return}
+        profileEpoch = UUID()
+        clearPairingClipboard()
         wire.close()
         retryJob?.cancel()
         do {

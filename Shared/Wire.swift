@@ -257,6 +257,9 @@ final class Wire {
         parameters.requiredInterfaceType = .loopback
         #else
         parameters.includePeerToPeer = true
+        #if os(visionOS) || os(macOS)
+        parameters.serviceClass = .interactiveVoice
+        #endif
         #endif
         return parameters
     }

@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "When you start speaking, Airo sends audio from your Vision Pro microphone to your paired Mac.";
+"NSLocalNetworkUsageDescription" = "Airo uses your local network to send voice and controls to your Mac.";

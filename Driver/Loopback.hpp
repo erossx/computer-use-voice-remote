@@ -14,6 +14,9 @@ namespace skydive {
 class Loopback final {
 public:
     static constexpr uint32_t capacity = 32768;
+    // A separate HAL capture client may pull its cycle before the matching
+    // output callback. Present a fixed, reported 85.3 ms delay at 48 kHz.
+    static constexpr uint32_t inputDelay = 4096;
     static constexpr uint32_t maximumFrames = 16384;
     static_assert(std::atomic<uint64_t>::is_always_lock_free,
                   "The audio path requires lock-free 64-bit atomics");

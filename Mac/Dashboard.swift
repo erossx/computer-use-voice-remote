@@ -23,7 +23,7 @@ struct Dashboard: View {
                     Label("기기 확인",systemImage:"lock.shield").font(.title2.bold())
                     Text("두 기기의 숫자가 같을 때만 승인하세요.")
                     Text(verbatim:b.verification).font(.largeTitle.monospacedDigit().bold()).privacySensitive()
-                    if !b.phoneApproved {Text("iPhone에서 먼저 승인하세요.").foregroundStyle(.secondary)}
+                    if !b.phoneApproved {Text(b.profile == .iphone ? "iPhone에서 먼저 승인하세요." : "Vision Pro에서 먼저 승인하세요.").foregroundStyle(.secondary)}
                     HStack {
                         Button("거절",role:.destructive){b.reset()}
                         Button("승인"){b.approve()}.buttonStyle(.borderedProminent).disabled(!b.phoneApproved)
@@ -63,6 +63,7 @@ struct Dashboard: View {
                 Button("닫기"){setup=false}.keyboardShortcut(.cancelAction).padding(.bottom,20)
             }
         }
+        .onChange(of:b.profile) { _,_ in reveal=false; reset=false }
         .onChange(of:b.code) { _,_ in reveal=false }
         .onChange(of:b.verification) { _,value in
             if !value.isEmpty {help=false;reset=false;setup=false}
@@ -81,7 +82,7 @@ struct Dashboard: View {
                 .accessibilityHidden(true)
             VStack(spacing:5) {
                 Text("Airo").font(.largeTitle.bold())
-                Text("AirPods이나 iPhone으로 Mac의 Skydive를 제어하세요.").foregroundStyle(.secondary)
+                Text("AirPods, iPhone 또는 Vision Pro로 Mac의 Skydive를 제어하세요.").foregroundStyle(.secondary)
             }
             VStack(alignment:.leading,spacing:16) {
                 step("macbook","Mac 준비하기","Skydive를 열고 음성 모드를 꺼 주세요. 가상 마이크가 없으면 아래에서 설치하세요. 제어 권한을 요청하면 Skydive만 선택하세요.")
@@ -90,6 +91,8 @@ struct Dashboard: View {
                 step("airpodspro","AirPods으로 바로 시작","Mac 사운드 출력에서 AirPods을 선택하고 리모컨을 켜세요. 마이크 접근을 허용한 뒤 스템을 한 번 누르면 시작하고, 다시 누르면 듣기와 작업이 중단됩니다.")
                 Divider()
                 step("iphone","iPhone으로 연결하려면","Mac의 AirPods 리모컨을 끄고 같은 Wi-Fi에서 iPhone의 Airo로 QR 코드를 한 번 스캔하세요. 이후에는 자동으로 연결됩니다.")
+                Divider()
+                step("visionpro","Vision Pro로 연결하려면","연결 기기에서 Vision Pro를 선택하고 연결 코드를 복사하세요. Vision Pro의 Airo에 붙여넣은 뒤 두 기기의 숫자를 확인하고 승인하세요. iPhone 등록은 유지됩니다.")
             }.panel()
             Text(localized(notice)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Button(localized(didRead ? "닫기" : "시작하기")) { didRead=true; help=false }
@@ -111,7 +114,7 @@ struct Dashboard: View {
         if !idle { return b.session.direct ? "듣기 및 작업 중단" : "듣기 종료" }
         if !b.trusted { return "Skydive 제어 허용" }
         if b.armed { return "AirPods으로 말하기" }
-        return b.available ? "AirPods 리모컨 켜기" : "iPhone에서 말하기"
+        return b.available ? "AirPods 리모컨 켜기" : "\(b.profile.title)에서 말하기"
     }
 
     private var controls: some View {
@@ -126,7 +129,7 @@ struct Dashboard: View {
                         else if b.armed { b.localPress() }
                         else { b.arm(true) }
                     } label: {
-                        Image(systemName: !idle ? "stop.fill" : !b.trusted ? "lock.open" : b.armed ? "mic.fill" : b.available ? "airpodspro" : "iphone")
+                        Image(systemName: !idle ? "stop.fill" : !b.trusted ? "lock.open" : b.armed ? "mic.fill" : b.available ? "airpodspro" : b.profile.symbol)
                             .font(.system(size:36,weight:.medium)).foregroundStyle(.white)
                             .frame(width:94,height:94).background(tint.gradient,in:Circle())
                             .overlay(Circle().stroke(.white.opacity(0.45),lineWidth:1))
@@ -138,7 +141,12 @@ struct Dashboard: View {
                     wave.scaleEffect(x:-1)
                 }.padding(.top,4)
                 Text(localized(b.status)).font(.title.bold()).multilineTextAlignment(.center)
-                Text(localized(idle && b.trusted && !b.available && !b.armed && !b.paired ? "AirPods 또는 iPhone을 연결하세요" : action))
+                if live {
+                    Text(verbatim: b.peakDB <= -95 ? "Airo Mic  ·  −∞ dBFS" : "Airo Mic  ·  \(b.peakDB) dBFS")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .accessibilityValue("Buffer interruptions \(b.session.outputGaps)")
+                }
+                Text(localized(idle && b.trusted && !b.available && !b.armed && !b.paired ? "AirPods 또는 \(b.profile.title)을 연결하세요" : action))
                     .foregroundStyle(.secondary)
             }
             VStack(alignment:.leading,spacing:12) {
@@ -153,8 +161,11 @@ struct Dashboard: View {
                     Text(localized(b.available ? "Mac에 직접 연결됨 · iPhone 없이 사용 가능" : "Mac의 사운드 출력에서 AirPods을 선택하세요.")).foregroundStyle(.secondary)
                 }
                 Divider()
+                Picker("연결 기기", selection: Binding(get: { b.profile }, set: { b.selectProfile($0) })) {
+                    ForEach(RemoteProfile.allCases) { profile in Text(profile.title).tag(profile) }
+                }.pickerStyle(.segmented).disabled(!b.canSwitchProfile)
                 HStack {
-                    Label("iPhone",systemImage:"iphone").font(.headline)
+                    Label(b.profile.title,systemImage:b.profile.symbol).font(.headline)
                     Spacer()
                     Text(localized(b.link)).foregroundStyle(b.paired ? Color.green : .secondary).multilineTextAlignment(.trailing)
                 }
@@ -164,24 +175,28 @@ struct Dashboard: View {
                     Button("새 QR 코드 표시"){b.reset()}
                 } else if b.registered || b.paired {
                     HStack {
-                        Text(localized(b.armed ? "사용하려면 AirPods 리모컨을 끄세요." : "등록된 iPhone 자동 연결")).foregroundStyle(.secondary)
+                        Text(localized(b.armed ? "사용하려면 AirPods 리모컨을 끄세요." : "등록된 \(b.profile.title) 자동 연결")).foregroundStyle(.secondary)
                         Spacer()
                         resetButton
                     }
                 } else {
                     HStack(spacing:16) {
-                        if let image=b.qr {
+                        if b.profile == .iphone, let image=b.qr {
                             Image(decorative:image,scale:1).interpolation(.none).resizable()
                                 .frame(width:148,height:148).padding(15).background(.white,in:.rect(cornerRadius:12))
                                 .accessibilityLabel("iPhone 연결 QR 코드")
                         }
                         VStack(alignment:.leading,spacing:12) {
-                            Text("QR 코드를 스캔하고 두 기기의 숫자를 확인한 뒤 iPhone과 Mac 순서로 승인하세요.").fixedSize(horizontal:false,vertical:true)
+                            Text(b.profile == .iphone ? "QR 코드를 스캔하고 두 기기의 숫자를 확인한 뒤 iPhone과 Mac 순서로 승인하세요." : "연결 코드를 복사해 Vision Pro에 붙여넣으세요. 두 기기의 숫자를 확인한 뒤 Vision Pro와 Mac 순서로 승인하세요.").fixedSize(horizontal:false,vertical:true)
                             Button(localized(reveal ? "코드 숨기기" : "직접 입력용 코드")){reveal.toggle()}
+                            if b.profile == .visionPro {
+                                Button(b.pairingCodeCopied ? "복사됨" : "연결 코드 복사") { b.copyPairingCode() }
+                                Text("같은 Apple 계정의 공통 클립보드를 사용할 수 있습니다. Mac의 복사 내용은 변경되지 않은 경우 90초 후 지워집니다.").font(.caption).foregroundStyle(.secondary)
+                            }
                             resetButton
                         }
                     }
-                    Text("보안을 위해 QR 코드는 5분 후 만료됩니다.").font(.caption)
+                    Text("보안을 위해 연결 코드는 5분 후 만료됩니다.").font(.caption)
                     if reveal { Text(verbatim:b.code).font(.system(.caption,design:.monospaced)).privacySensitive() }
                 }
             }.panel()
@@ -198,21 +213,25 @@ struct Dashboard: View {
         }
     }
 
+    private var meterScale: CGFloat {
+        live ? min(1.35, max(0.08, CGFloat(60+b.peakDB)/45)) : 1
+    }
+
     private var wave: some View {
         HStack(spacing:4) {
             ForEach(Array([6,11,19,9,28,44,21,13,37,62,33,18].enumerated()),id:\.offset) { i,h in
-                Capsule().fill(tint.opacity(0.16 + Double(i)*0.045)).frame(width:3,height:CGFloat(h))
+                Capsule().fill(tint.opacity(0.16 + Double(i)*0.045)).frame(width:3,height:CGFloat(h) * meterScale)
             }
         }.accessibilityHidden(true)
     }
 
     private var resetButton: some View {
-        Button(localized(b.registered ? "iPhone 등록 해제" : "연결 코드 재발급")){reset=true}
+        Button(localized(b.registered ? "\(b.profile.title) 등록 해제" : "연결 코드 재발급")){reset=true}
             .buttonStyle(.borderless).disabled(b.storeError || !idle)
             .alert("새 연결 코드를 발급할까요?",isPresented:$reset) {
                 Button("취소",role:.cancel){}
                 Button("재발급",role:.destructive){reveal=false;b.reset()}
-            } message:{Text("기존 등록이 해제됩니다. iPhone에서 새 QR 코드를 스캔하세요.")}
+            } message:{Text("선택한 \(b.profile.title)의 등록만 해제됩니다. 다른 기기의 등록은 유지됩니다. 새 코드로 다시 연결하세요.")}
     }
 }
 

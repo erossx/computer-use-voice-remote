@@ -2,8 +2,9 @@ import Foundation
 import AudioToolbox
 import CoreAudio
 import Darwin
+import Synchronization
 
-/// Plays 24 kHz, mono, signed little-endian PCM16 through virtual microphone only.
+/// Plays 24 or 48 kHz mono signed little-endian PCM16 through the virtual microphone only.
 final class Sink {
     private enum Failure: LocalizedError {
         case message(String)
@@ -16,13 +17,31 @@ final class Sink {
         }
     }
 
-    // 120 ms at 48 kHz. Overload drops oldest samples rather than building delay.
-    private let capacity = 5_760
-    private var samples = [Float](repeating: 0, count: 5_760)
+    // At 48 kHz hold 60 ms before starting or resuming a remote stream.
+    // Keep buffering bounded, including when the network delivers a burst.
+    private var targetFrames = 2880
+    private var nativeRate = false
+    private var priming = true
+    private var attack = 0
+    private let gaps = Atomic<Int>(0)
+    var outputGaps: Int { gaps.load(ordering:.relaxed) }
+    private let playing = Atomic<Bool>(false)
+    private let capacity = 24_000
+    private var samples = [Float](repeating: 0, count: 24_000)
     private var readIndex = 0
     private var count = 0
     private var previous: Float?
     private var lowByte: UInt8?
+    // Reset after each UI poll. Only count samples actually delivered to AUHAL.
+    private var outputPeak: Float = 0
+    func consumePeak() -> Float {
+        pthread_mutex_lock(&mutex)
+        defer { pthread_mutex_unlock(&mutex) }
+        let value = outputPeak
+        outputPeak = 0
+        return value
+    }
+
     private var accepting = false
     private var mutex = pthread_mutex_t()
     private let lifecycle = NSRecursiveLock()
@@ -97,6 +116,7 @@ final class Sink {
         guard bound == device else { throw Failure.message("virtual microphone output binding changed.") }
         try Self.validate(device)
         pthread_mutex_lock(&mutex)
+        gaps.store(0,ordering:.relaxed)
         accepting = true
         pthread_mutex_unlock(&mutex)
         try Self.check(AudioOutputUnitStart(output), "Start virtual microphone output")
@@ -104,10 +124,48 @@ final class Sink {
         complete = true
     }
 
+    // Vision Pro already supplies the device rate. Decode outside the render lock
+    // and commit a whole packet with at most two contiguous copies.
+    func push48(_ data: Data) {
+        guard !data.isEmpty, data.count.isMultiple(of:2), data.count <= 16_384 else {return}
+        let packet = data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            stride(from:0,to:raw.count,by:2).map {
+                Float(Int16(littleEndian:raw.loadUnaligned(fromByteOffset:$0,as:Int16.self))) / 32768
+            }
+        }
+        pthread_mutex_lock(&mutex)
+        defer { pthread_mutex_unlock(&mutex) }
+        guard accepting else { return }
+        if !nativeRate {
+            nativeRate = true
+            targetFrames = 5760 // 120 ms, increasing only on observed starvation
+        }
+        let excess = max(0, count + packet.count - capacity)
+        if excess > 0 {
+            readIndex = (readIndex + excess) % capacity
+            count -= excess
+            attack = 0
+            gaps.wrappingAdd(1,ordering:.relaxed)
+        }
+        let end = (readIndex + count) % capacity
+        let first = min(packet.count,capacity-end)
+        packet.withUnsafeBufferPointer { src in
+            samples.withUnsafeMutableBufferPointer { dst in
+                guard let from = src.baseAddress, let to = dst.baseAddress else {return}
+                to.advanced(by:end).update(from:from,count:first)
+                if first < packet.count {
+                    to.update(from:from.advanced(by:first),count:packet.count-first)
+                }
+            }
+        }
+        count += packet.count
+    }
+
     func push(_ data: Data) {
         pthread_mutex_lock(&mutex)
         defer { pthread_mutex_unlock(&mutex) }
         guard accepting else { return }
+        if count + data.count > capacity { gaps.wrappingAdd(1,ordering:.relaxed) }
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             for byte in bytes {
                 guard let low = lowByte else {
@@ -139,6 +197,12 @@ final class Sink {
     private func clear() {
         pthread_mutex_lock(&mutex)
         accepting = false
+        playing.store(false,ordering:.relaxed)
+        priming = true
+        nativeRate = false
+        targetFrames = 2880
+        attack = 0
+        outputPeak = 0
         // Release queued voice content as well as resetting its logical bounds.
         samples.withUnsafeMutableBytes { bytes in
             if let base = bytes.baseAddress { memset(base, 0, bytes.count) }
@@ -168,16 +232,34 @@ final class Sink {
         }
         flags.pointee.insert(.unitRenderAction_OutputIsSilence)
         // The real-time callback never waits for packet processing.
-        guard pthread_mutex_trylock(&mutex) == 0 else { return noErr }
+        guard pthread_mutex_trylock(&mutex) == 0 else {
+            if playing.load(ordering:.relaxed) { gaps.wrappingAdd(1,ordering:.relaxed) }
+            return noErr
+        }
         defer { pthread_mutex_unlock(&mutex) }
-        guard accepting, count > 0, buffers.count == 1,
+        guard accepting, frames > 0, buffers.count == 1,
               buffers[0].mNumberChannels == 2, let pointer = buffers[0].mData else { return noErr }
+        if priming {
+            guard count >= min(capacity, max(targetFrames, frames)) else { return noErr }
+            priming = false
+            attack = 0
+            playing.store(true,ordering:.relaxed)
+        }
         let available = min(frames, Int(buffers[0].mDataByteSize) / 8, count)
+        if available < frames {
+            if nativeRate {targetFrames = min(11520,targetFrames + 1920)}
+            gaps.wrappingAdd(1,ordering:.relaxed)
+            playing.store(false,ordering:.relaxed)
+            priming = true
+        }
         guard available > 0 else { return noErr }
         let destination = pointer.assumingMemoryBound(to: Float.self)
         for frame in 0..<available {
-            let value = samples[readIndex]
+            attack = min(144,attack+1)
+            let ramp = priming ? min(attack,available-frame-1) : attack
+            let value = samples[readIndex] * (Float(ramp)/144)
             readIndex = (readIndex + 1) % capacity
+            outputPeak = max(outputPeak, abs(value))
             destination[frame * 2] = value
             destination[frame * 2 + 1] = value
         }

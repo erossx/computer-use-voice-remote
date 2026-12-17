@@ -4,12 +4,13 @@ cd "${0:A:h}/.."
 mkdir -p .build
 python3 - <<'PY'
 from pathlib import Path
-mac=Path('Mac/Bridge.swift').read_text().split('final class Delegate')[0].replace('PairStore()', 'macStore').replace('UserDefaults.standard','prefs')
-phone=Path('Phone/Remote.swift').read_text().split('@main struct')[0].replace('PairStore()', 'phoneStore').replace('import VisionKit','').replace('import AVFoundation','').replace('UIImpactFeedbackGenerator(style:.medium).impactOccurred()', 'fatalError("unexpected mic start")')
+mac=Path('Mac/Bridge.swift').read_text().split('final class Delegate')[0].replace('PairStore()', 'macStore').replace('PairStore(service: "kr.leeslab.VoiceRemote.pairing.visionPro")','visionStore').replace('UserDefaults.standard','prefs')
+phone=Path('Phone/Remote.swift').read_text().split('#if os(iOS)\n@main struct')[0].replace('#if os(iOS)', '#if true').replace('PairStore()', 'phoneStore').replace('import VisionKit','').replace('import AVFoundation','').replace('UIImpactFeedbackGenerator(style:.medium).impactOccurred()', 'fatalError("unexpected mic start")')
 phone=phone[:phone.index('    func begin()')] + '    func begin(){fatalError("unexpected begin")}\n' + phone[phone.index('    func silence()'):]
-phone=phone[:phone.index('    func setAirPods(')] + '    func setAirPods(_ on:Bool){precondition(!on)}\n' + phone[phone.index('    @Published var code'): ]
+phone=phone[:phone.index('    func setAirPods(')] + '    func setAirPods(_ on:Bool){precondition(!on)}\n    #endif\n' + phone[phone.index('    @Published var code'): ]
 Path('.build/main.swift').write_text(mac+phone+'''
 let label=UUID().uuidString
+let visionStore=PairStore(service:label+".vision")
 let macStore=PairStore(service:label+".mac"),phoneStore=PairStore(service:label+".phone")
 let prefs=UserDefaults(suiteName:label)!
 var macSessionUnlocked=true
@@ -43,11 +44,13 @@ class Session {
  func cancelDirect(){}
  var report:(String)->Void={_ in}
  func receive(_ d:Data){precondition(d == Data("ping".utf8))}
+ let outputGaps = 0
+ func consumePeak()->Float {0}
  func tick(){}
  func stop(){}
 }
 func test() throws {
- defer {try? macStore.delete();try? phoneStore.delete();prefs.removePersistentDomain(forName:label)}
+ defer {try? visionStore.delete();try? macStore.delete();try? phoneStore.delete();prefs.removePersistentDomain(forName:label)}
  var mac=Bridge(),phone=Remote()
  func wait(_ label:String,_ expected:()->Bool) throws {
   let limit=Date().addingTimeInterval(16)
@@ -95,6 +98,15 @@ func test() throws {
  macSessionUnlocked=true
  mac.updateLock()
  try wait("unlock and reauthenticate",both)
+ phone.suspend()
+ try wait("paused before profile switch"){!mac.paired}
+ mac.selectProfile(.visionPro)
+ let empty=try visionStore.load()==nil
+ precondition(empty && !mac.registered && !mac.code.isEmpty && mac.code != invitation)
+ mac.selectProfile(.iphone)
+ precondition(mac.registered && mac.code.isEmpty)
+ phone.resume()
+ try wait("iPhone pairing survives switching to Vision Pro and back",both)
  let before=mac.code
  phone.forget();mac.reset()
  let deleted=try phoneStore.load()==nil

@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Wenn du die Spracheingabe aktivierst, überträgt Airo den Ton des Vision Pro-Mikrofons an den gekoppelten Mac.";
+"NSLocalNetworkUsageDescription" = "Airo überträgt Sprache und Steuerbefehle über das lokale Netzwerk an deinen Mac.";

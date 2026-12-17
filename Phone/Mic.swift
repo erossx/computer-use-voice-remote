@@ -21,6 +21,13 @@ final class Mic {
         stop()
         let session = AVAudioSession.sharedInstance()
         do {
+            #if os(visionOS)
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.mixWithOthers])
+            try session.setActive(true)
+            guard session.currentRoute.inputs.first?.portType == .builtInMic else {
+                throw NSError(domain:"Mic",code:1)
+            }
+            #else
             if let headsetID {
                 try AVAudioApplication.shared.setInputMuted(false)
                 guard let mic = session.currentRoute.inputs.first, mic.uid == headsetID, Headset.pods(mic) else {throw Headset.Failure.unavailable}
@@ -32,11 +39,29 @@ final class Mic {
             }
             try session.setPreferredInput(microphone)
             }
-            let expectedID = session.currentRoute.inputs.first?.uid
+            #endif
             let input = engine.inputNode
+            #if os(visionOS)
+            // Process speech before converting to 24 kHz. Keep Mac Virtual Display audio audible.
+            if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
+            input.isVoiceProcessingAGCEnabled = true
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                enableAdvancedDucking: false, duckingLevel: .min)
+            guard session.currentRoute.inputs.first?.portType == .builtInMic else {
+                throw NSError(domain:"Mic",code:1)
+            }
+            #endif
+            let expectedID = session.currentRoute.inputs.first?.uid
             let source = input.outputFormat(forBus: 0)
+            #if os(visionOS)
+            let rate = 48_000.0
+            let pendingLimit = 12
+            #else
+            let rate = 24_000.0
+            let pendingLimit = 4
+            #endif
             guard source.sampleRate > 0, source.channelCount > 0,
-                  let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000,
+                  let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate,
                                              channels: 1, interleaved: true),
                   let converter = AVAudioConverter(from: source, to: target) else {
                 throw NSError(domain: "Mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unsupported microphone format"])
@@ -74,7 +99,7 @@ final class Mic {
                 object: session, queue: .main) { _ in fail() })
             input.installTap(onBus: 0, bufferSize: 1024, format: source) { [weak self] buffer, _ in
                 guard let self, self.isCurrent(token) else { return }
-                let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 24_000 / source.sampleRate)) + 64
+                let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * rate / source.sampleRate)) + 64
                 guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { fail(); return }
                 var supplied = false
                 var error: NSError?
@@ -90,15 +115,13 @@ final class Mic {
                 while offset < Int(output.frameLength) {
                     let count = min(2048, Int(output.frameLength) - offset)
                     self.lock.lock()
-                    let accepted = self.active && self.generation == token && self.pending < 4
+                    let accepted = self.active && self.generation == token && self.pending < pendingLimit
                     if accepted { self.pending += 1 }
                     self.lock.unlock()
                     guard accepted else { return }
-                    var data = Data(capacity: count * 2)
+                    let data = Data(bytes:samples.advanced(by:offset),count:count*2)
                     var energy: Float = 0
                     for index in offset..<(offset + count) {
-                        var sample = samples[index].littleEndian
-                        withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
                         let value = Float(samples[index]) / 32768
                         energy += value * value
                     }
