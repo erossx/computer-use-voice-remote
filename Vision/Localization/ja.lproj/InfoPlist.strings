@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "音声入力をオンにすると、Vision Proのマイク音声をペアリングしたMacに送信します。";
+"NSLocalNetworkUsageDescription" = "ローカルネットワークでMacと音声や操作信号をやり取りします。";

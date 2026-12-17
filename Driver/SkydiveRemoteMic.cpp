@@ -220,9 +220,11 @@ OSStatus property(AudioObjectID id, const AudioObjectPropertyAddress &a,
         case kAudioDevicePropertyModelUID: return out.string(CFSTR("com.leeslab.skydiveRemote.mic.model"));
         case kAudioDevicePropertyTransportType: return out.scalar<UInt32>(kAudioDeviceTransportTypeVirtual);
         case kAudioDevicePropertyRelatedDevices: return out.list(&deviceID, 1);
+        case kAudioDevicePropertyLatency:
+            return out.scalar<UInt32>(id == deviceID && a.mScope == kAudioObjectPropertyScopeInput
+                ? skydive::Loopback::inputDelay : 0);
         case kAudioDevicePropertyClockDomain:
         case kAudioDevicePropertyIsHidden:
-        case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset:
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270300
         case kAudioDevicePropertyWantsControlsRestored:
@@ -509,7 +511,7 @@ OSStatus doIO(AudioServerPlugInDriverRef ref, AudioObjectID id, AudioObjectID st
         if (i == count || epoch != loopback.epoch()) return noErr;
     }
     if (reading) loopback.read(first, frames, static_cast<float *>(buffer), epoch);
-    else loopback.write(first, frames, static_cast<const float *>(buffer), epoch);
+    else loopback.write(first + skydive::Loopback::inputDelay, frames, static_cast<const float *>(buffer), epoch);
     return noErr;
 }
 

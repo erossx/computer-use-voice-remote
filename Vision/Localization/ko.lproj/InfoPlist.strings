@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "말하기를 켜면 Vision Pro 마이크의 음성을 연결된 Mac으로 전달합니다.";
+"NSLocalNetworkUsageDescription" = "같은 네트워크의 Mac과 음성 및 버튼 신호를 주고받습니다.";

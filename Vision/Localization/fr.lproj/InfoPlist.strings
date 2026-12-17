@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Lorsque vous activez le micro, Airo transmet le son du Vision Pro au Mac jumelé.";
+"NSLocalNetworkUsageDescription" = "Airo utilise le réseau local pour transmettre la voix et les commandes à votre Mac.";

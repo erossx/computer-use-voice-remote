@@ -35,9 +35,13 @@ func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObj
     }
 }
 final class Sink {
+    let outputGaps = 0
+    func consumePeak()->Float {0}
     static var starts = 0, pushes = 0, stops = 0
     func start(device: UInt32) throws { Self.starts += 1 }
     func stop() { Self.stops += 1 }
+    static var nativePackets = 0
+    func push48(_ data:Data) { Self.nativePackets += 1 }
     func push(_ data: Data) { Self.pushes += 1 }
 }
 final class AirInput {
@@ -97,12 +101,15 @@ enum AudioGuard {
         precondition(phone.phase == .routing)
         Thread.sleep(forTimeInterval: 0.36)
         phone.tick()
-        precondition(phone.phase == .starting)
+        precondition(phone.phase == .starting && Sink.starts == 0)
         captured = true
         phone.tick()
-        precondition(phone.phase == .live)
+        precondition(phone.phase == .live && Sink.starts == 1)
         phone.receive(Data([0,1,2]))
         precondition(Sink.pushes == 1)
+        phone.receive(Data([1,1,2]))
+        phone.receive(Data([1,1]))
+        precondition(Sink.nativePackets == 1)
         AudioGuard.verdict = .unexpectedClient
         phone.receive(Data([0,1,2]))
         precondition(phone.phase == .stopping && Sink.pushes == 1 && Sink.stops > 0)
@@ -124,6 +131,7 @@ enum AudioGuard {
         macSessionUnlocked = false
         missed.tick()
         precondition(missed.phase == .stopping)
+        print("PASS virtual output opens only after capture starts")
         print("PASS session privacy: locked starts, unknown state, live foreign client, direct AirPods, missed lock event")
     }
 }

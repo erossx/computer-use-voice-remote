@@ -57,9 +57,37 @@ targets:
       path: Mac/Info.plist
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
-        CFBundleVersion: "19"
+        CFBundleVersion: "25"
         CFBundleDisplayName: Airo
         NSMicrophoneUsageDescription: AirPods 리모컨을 켜고 버튼을 누르면 AirPods 마이크 소리를 Skydive로 전달합니다.
         NSLocalNetworkUsageDescription: 아이폰 리모컨에 연결합니다.
         NSBonjourServices: [_vremic._tcp]
         LSUIElement: true
+  AiroVision:
+    type: application
+    platform: visionOS
+    deploymentTarget: "2.4"
+    sources:
+      - Vision
+      - Phone/Remote.swift
+      - Phone/Mic.swift
+      - path: Shared
+        excludes: [MediaButtons.swift, "Localization/**/InfoPlist.strings"]
+      - {path: LICENSE, buildPhase: resources}
+    settings:
+      PRODUCT_NAME: Airo
+      PRODUCT_BUNDLE_IDENTIFIER: org.example.airo.phone
+      CURRENT_PROJECT_VERSION: 16
+      TARGETED_DEVICE_FAMILY: "7"
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Vision/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: Airo
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSMicrophoneUsageDescription: 말하기를 켜면 Vision Pro 마이크의 음성을 연결된 Mac으로 전달합니다.
+        NSLocalNetworkUsageDescription: 같은 네트워크의 Mac과 음성 및 버튼 신호를 주고받습니다.
+        NSBonjourServices: [_vremic._tcp]

@@ -6,7 +6,7 @@ one output stream. Both use 48 kHz, stereo, native float32, interleaved PCM. The
 the default microphone; the output cannot be the default output or system sound device.
 
 The bridge writes to the output using AUHAL. HAL supplies the combined output in `WriteMix`;
-input clients receive matching device sample times in `ReadInput`. No audio files, networking,
+input clients receive delayed device sample times in `ReadInput`. No audio files, networking,
 client HAL API calls, or third-party driver source are used by this bundle.
 
 ## Build
@@ -38,8 +38,7 @@ a mutex and supports up to 256 simultaneously started clients.
 
 The clock runs continuously from `mach_absolute_time`, including between sessions, and uses a
 16384-frame zero timestamp period (the current SDK specifies a minimum of 10923). This is the
-clock reporting period, not an additional audio delay. Device and stream latencies are zero;
-the HAL supplies input/output scheduling offsets through its IO timestamps.
+clock reporting period, not an additional audio delay. The input device reports a delay of 4096 frames (85.3 ms). The writer publishes each sample at that offset so a separate capture process can read a completed cycle. Epoch invalidation clears pending samples on client changes.
 
 ## Tests
 

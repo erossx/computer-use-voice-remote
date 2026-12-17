@@ -1,9 +1,12 @@
 import SwiftUI
 import AVFoundation
+#if os(iOS)
 import VisionKit
+#endif
 
 class Remote:ObservableObject {
     let wire = Wire(), mic = Mic()
+    #if os(iOS)
     private let headset=Headset()
     @Published var armed=false
     @Published var arming=false
@@ -38,6 +41,10 @@ class Remote:ObservableObject {
             }
         }
     }
+    #else
+    private let armed = false
+    private let arming = false
+    #endif
     @Published var code = ""
     @Published private(set) var verification = ""
     @Published private(set) var confirmed = false
@@ -62,6 +69,7 @@ class Remote:ObservableObject {
     var last = Date()
     var waitingForMac=false
     init() {
+        #if os(iOS)
         headset.press = { [weak self] in
             guard let self,self.armed else{return}
             if self.wanted {self.finish(cancel:true)} else {self.begin()}
@@ -74,6 +82,7 @@ class Remote:ObservableObject {
             self?.setAirPods(false)
             self?.status="AirPods 연결 중단"
         }
+        #endif
         wire.onState = { [weak self] value in self?.status=value }
         wire.onFailure = { [weak self] in self?.retry() }
         wire.onConnected = { [weak self] ok in
@@ -82,7 +91,13 @@ class Remote:ObservableObject {
             confirmed=false
             verification=""
             enrollmentDeadline=nil
-            if !ok {waitingForMac=false;silence();setAirPods(false);return}
+            if !ok {
+                waitingForMac=false;silence()
+                #if os(iOS)
+                setAirPods(false)
+                #endif
+                return
+            }
             guard !background,!paused else {wire.close();return}
             retryJob?.cancel()
             enrollmentDeadline=ProcessInfo.processInfo.systemUptime+90
@@ -124,14 +139,26 @@ class Remote:ObservableObject {
             if message=="듣는 중" {
                 guard wanted else {send("off");return}
                 do {
+                    #if os(iOS)
                     guard !armed || headset.current else {throw Headset.Failure.unavailable}
+                    #endif
                     try mic.start(deliver:{ [weak self] packet, power in
-                        guard let self, self.live, !self.armed || self.headset.current else{return}
+                        guard let self, self.live else{return}
+                        #if os(iOS)
+                        guard !self.armed || self.headset.current else{return}
+                        #endif
                         level=power
+                        #if os(visionOS)
+                        wire.send(Data([1])+packet)
+                        #else
                         wire.send(Data([0])+packet)
+                        #endif
                     },failed:{[weak self] in self?.finish(cancel:self?.armed == true)})
-                    live=true;headset.listening(true)
+                    live=true
+                    #if os(iOS)
+                    headset.listening(true)
                     UIImpactFeedbackGenerator(style:.medium).impactOccurred()
+                    #endif
                 } catch {finish(cancel:armed);status="마이크를 열 수 없습니다"}
             } else if message != "준비 중" {silence()}
         }
@@ -173,7 +200,9 @@ class Remote:ObservableObject {
     func suspend() {
         background=true
         silence()
+        #if os(iOS)
         setAirPods(false)
+        #endif
         code=""
         retryJob?.cancel()
         wire.close()
@@ -218,7 +247,9 @@ class Remote:ObservableObject {
     func send(_ word:String) {wire.send(Data(word.utf8))}
     func begin() {
         guard connected,!wanted,!waitingForMac,!arming else{return}
+        #if os(iOS)
         if armed && !headset.current {setAirPods(false);return}
+        #endif
         let token=UUID()
         requestID=token
         wanted=true
@@ -234,7 +265,10 @@ class Remote:ObservableObject {
     }
     func silence() {
         requestID=UUID()
-        wanted=false;live=false;level=0;mic.stop();headset.listening(false)
+        wanted=false;live=false;level=0;mic.stop()
+        #if os(iOS)
+        headset.listening(false)
+        #endif
     }
     func finish(cancel:Bool=false) {
         let hadRequest = wanted && status != "마이크 준비 중"
@@ -243,6 +277,7 @@ class Remote:ObservableObject {
         if hadRequest {waitingForMac=true;status="종료 확인 중"} else {status="대기 중"}
     }
 }
+#if os(iOS)
 @main struct RemoteApp:App {
     @StateObject var model=Remote()
     var body:some Scene { WindowGroup {RemoteView(r:model)} }
@@ -448,3 +483,5 @@ struct Scanner:UIViewControllerRepresentable {
         }
     }
 }
+
+#endif

@@ -36,6 +36,8 @@ final class Session {
     }
     let airInput = AirInput()
     private let sink = Sink()
+    var outputGaps: Int { sink.outputGaps }
+    func consumePeak() -> Float { sink.consumePeak() }
     private var device: UInt32 = 0
     private let recovery = InputRecovery()
     private var pendingRecovery = true
@@ -51,9 +53,10 @@ final class Session {
     }
     func receive(_ data: Data) {
         guard !direct else { return }
-        if data.first == 0 {
+        if data.first == 0 || data.first == 1 {
             if phase == .live && data.count % 2 == 1 && currentInput == device && privacyCheck(requireWriter: true) {
-                sink.push(Data(data.dropFirst()))
+                if data.first == 1 { sink.push48(Data(data.dropFirst())) }
+                else { sink.push(Data(data.dropFirst())) }
             }
             return
         }
@@ -85,7 +88,6 @@ final class Session {
             return report("가상 마이크 설정과 다른 앱의 마이크 사용 여부를 확인하세요")
         }
         guard privacyCheck(requireWriter: false) else { return }
-        do {try sink.start(device:device)} catch {return report("오디오 준비 실패 · " + error.localizedDescription)}
         guard currentInput == previous else {sink.stop();return report("입력 전환 실패")}
         recovery.remember(previous)
         pendingRecovery = true
@@ -119,7 +121,7 @@ final class Session {
         }
         let elapsed = now - since
         if phase != .stopping {
-            guard privacyCheck(requireWriter: true) else { return }
+            guard privacyCheck(requireWriter: phase == .live) else { return }
             if direct && (airPodsInput() != headset || (phase == .live && elapsed > 300)) {return cancelDirect()}
             if !direct && (now-lastBeat > 2.5 || (phase == .live && elapsed > 300)) {return stop()}
         }
@@ -141,6 +143,16 @@ final class Session {
         case .starting:
             if currentInput != device || elapsed > 12 {return stop()}
             if capturing(device),menuItems().map(name).contains("Stop Voice") {
+                // With separate HAL clients a writer opened before replayd can
+                // leave ScreenCaptureKit receiving silent frames. Start it only
+                // after the verified reader has opened the virtual microphone.
+                do { try sink.start(device:device) } catch {
+                    stop()
+                    report("오디오 준비 실패 · " + error.localizedDescription)
+                    return
+                }
+                guard currentInput == device, capturing(device) else { return stop() }
+                guard privacyCheck(requireWriter:true) else { return }
                 transition(.live)
                 report("듣는 중")
             }
