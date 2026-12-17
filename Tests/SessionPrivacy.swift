@@ -21,6 +21,8 @@ let input = kAudioObjectPropertyScopeInput
 enum VirtualMic { static let uid = "airo" }
 var present: [UInt32] = [10, 11, 123]
 var otherReader = false
+var speakerOnly = false
+var verifiedSpeaker = false
 func getName(_ id: UInt32, _ key: AudioObjectPropertySelector) -> String { id == 123 ? "airo" : "mic-\(id)" }
 func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [UInt32]? {
     switch key {
@@ -28,7 +30,9 @@ func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObj
     case kAudioDevicePropertyTransportType: return object == 10 ? [kAudioDeviceTransportTypeBuiltIn] : [kAudioDeviceTransportTypeBluetooth]
     case kAudioHardwarePropertyProcessObjectList: return [88]
     case kAudioProcessPropertyIsRunningInput: return [otherReader ? 1 : 0]
-    case kAudioProcessPropertyDevices: return [123]
+    case kAudioProcessPropertyDevices:
+        if speakerOnly { return scope == input ? [22,0] : [22] }
+        return [123]
     case kAudioDevicePropertyDeviceIsRunningSomewhere: return [0]
     case kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice: return [22]
     default: return [1]
@@ -50,6 +54,9 @@ final class AirInput {
     func stop() { Self.stops += 1 }
 }
 enum AudioGuard {
+    static func speakerReference(pid: UInt32, bundle: String, inputs: [UInt32], outputs: [UInt32], device: UInt32) -> Bool {
+        verifiedSpeaker && inputs == [22,0] && outputs == [22] && device == 123
+    }
     enum Verdict { case safe, unexpectedClient, unverifiable
         var message: String { "privacy stop" }
     }
@@ -72,6 +79,13 @@ enum AudioGuard {
         currentInput=123
         otherReader=true
         precondition(!recovery.restore() && currentInput==123)
+        speakerOnly=true
+        precondition(!recovery.restore() && currentInput==123)
+        verifiedSpeaker=true
+        precondition(recovery.restore() && currentInput==10)
+        speakerOnly=false
+        verifiedSpeaker=false
+        currentInput=123
         otherReader=false
         precondition(recovery.restore() && currentInput==10)
         present=[10,11,123]
