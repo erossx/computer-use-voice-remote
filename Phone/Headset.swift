@@ -16,6 +16,12 @@ final class Headset {
         return [.bluetoothA2DP,.bluetoothHFP,.bluetoothLE].contains(port.portType)
             && (name.contains("airpods") || name.contains("에어팟"))
     }
+    static var highQualityActive: Bool {
+        guard #available(iOS 26.0, *),
+              let port = AVAudioSession.sharedInstance().currentRoute.inputs.first,
+              pods(port) else { return false }
+        return port.bluetoothMicrophoneExtension?.highQualityRecording.isEnabled == true
+    }
     var current:Bool {
         guard let out=session.currentRoute.outputs.first,Self.pods(out), out.uid == outputID,
               let mic=session.currentRoute.inputs.first,Self.pods(mic),mic.uid == uid else {return false}
@@ -31,6 +37,8 @@ final class Headset {
                 options = [.bluetoothHighQualityRecording,.allowBluetoothHFP]
             } else {options = [.allowBluetoothHFP]}
             try session.setCategory(.playAndRecord,mode:.default,options:options)
+            // Do not require the preferred rate on Bluetooth routes using HFP.
+            try? session.setPreferredSampleRate(48_000)
             try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             let pods = session.availableInputs?.filter(Self.pods) ?? []

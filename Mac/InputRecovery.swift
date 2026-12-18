@@ -5,6 +5,7 @@ import Security
 /// Core Audio's numeric IDs can be reused after a Bluetooth reconnect or restart.
 struct InputRecovery {
     private let defaults: UserDefaults
+    private let routedKey = "airo.routedInputUID.v1"
     private let key = "airo.pendingInputUID.v1"
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -19,10 +20,15 @@ struct InputRecovery {
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 
-    func remember(_ id: UInt32) {
+    func remember(_ id: UInt32, routedTo device: UInt32? = nil) {
         guard id != 0 else { return }
         let uid = getName(id, kAudioDevicePropertyDeviceUID)
         guard uid != VirtualMic.uid, !uid.isEmpty, uid != "?" else { return }
+        if let device {
+            let destination = getName(device, kAudioDevicePropertyDeviceUID)
+            guard !destination.isEmpty, destination != "?" else {return}
+            defaults.set(destination, forKey: routedKey)
+        } else { defaults.removeObject(forKey: routedKey) }
         defaults.set(uid, forKey: key)
     }
 
@@ -34,8 +40,8 @@ struct InputRecovery {
         guard selected != 0 else { return false }
         let uid = getName(selected, kAudioDevicePropertyDeviceUID)
         guard !uid.isEmpty, uid != "?" else { return false }
-        guard uid == VirtualMic.uid else {
-            defaults.removeObject(forKey: key)
+        guard uid == VirtualMic.uid || (uid == defaults.string(forKey: routedKey) && uid != defaults.string(forKey: key)) else {
+            defaults.removeObject(forKey: routedKey); defaults.removeObject(forKey: key)
             return true // respect manual changes
         }
         let devices = (ids(sys, kAudioHardwarePropertyDevices) ?? []).filter {
@@ -67,7 +73,7 @@ struct InputRecovery {
         }
         guard currentInput == selected, selectInput(target) else { return false }
         guard currentInput == target else { return false }
-        defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: routedKey); defaults.removeObject(forKey: key)
         return true
     }
 }

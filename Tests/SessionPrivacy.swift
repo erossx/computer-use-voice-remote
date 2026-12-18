@@ -26,6 +26,7 @@ var verifiedSpeaker = false
 func getName(_ id: UInt32, _ key: AudioObjectPropertySelector) -> String { id == 123 ? "airo" : "mic-\(id)" }
 func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [UInt32]? {
     switch key {
+    case kAudioDevicePropertyDeviceIsAlive: return present.contains(object) ? [1] : [0]
     case kAudioHardwarePropertyDevices: return present
     case kAudioDevicePropertyTransportType: return object == 10 ? [kAudioDeviceTransportTypeBuiltIn] : [kAudioDeviceTransportTypeBluetooth]
     case kAudioHardwarePropertyProcessObjectList: return [88]
@@ -39,18 +40,24 @@ func ids(_ object: UInt32, _ key: AudioObjectPropertySelector, _ scope: AudioObj
     }
 }
 final class Sink {
+    let diagnostics = ""
     let outputGaps = 0
     func consumePeak()->Float {0}
     static var starts = 0, pushes = 0, stops = 0
     func start(device: UInt32) throws { Self.starts += 1 }
     func stop() { Self.stops += 1 }
+    static var silences = 0
+    func silence() {Self.silences += 1}
     static var nativePackets = 0
     func push48(_ data:Data) { Self.nativePackets += 1 }
     func push(_ data: Data) { Self.pushes += 1 }
 }
 final class AirInput {
+    var heard: Double?
+    func lastSoundTime() -> Double? { heard }
     static var starts = 0, stops = 0
-    func start(device: UInt32, sink: Sink) throws { precondition(device == 456); Self.starts += 1 }
+    func consumePeak() -> Float {0}
+    func start(device: UInt32) throws { precondition(device == 456 && captured); Self.starts += 1 }
     func stop() { Self.stops += 1 }
 }
 enum AudioGuard {
@@ -113,9 +120,11 @@ enum AudioGuard {
         let phone = Session()
         phone.receive(Data("on".utf8))
         precondition(phone.phase == .routing)
-        Thread.sleep(forTimeInterval: 0.36)
+        Thread.sleep(forTimeInterval: 0.51)
         phone.tick()
-        precondition(phone.phase == .starting && Sink.starts == 0)
+        precondition(phone.phase == .starting && Sink.starts == 1)
+        phone.receive(Data([1,1,2]))
+        precondition(Sink.nativePackets == 0)
         captured = true
         phone.tick()
         precondition(phone.phase == .live && Sink.starts == 1)
@@ -126,7 +135,7 @@ enum AudioGuard {
         precondition(Sink.nativePackets == 1)
         AudioGuard.verdict = .unexpectedClient
         phone.receive(Data([0,1,2]))
-        precondition(phone.phase == .stopping && Sink.pushes == 1 && Sink.stops > 0)
+        precondition(phone.phase == .stopping && Sink.pushes == 1 && Sink.silences > 0 && Sink.stops == 0)
         captured = false
         currentInput = 10
         AudioGuard.verdict = .safe
@@ -135,9 +144,53 @@ enum AudioGuard {
         precondition(direct.phase == .routing && direct.direct)
         Thread.sleep(forTimeInterval: 0.81)
         direct.tick()
-        precondition(direct.phase == .starting && AirInput.starts == 1)
+        precondition(direct.phase == .starting && AirInput.starts == 0)
         direct.screenUnlocked = false
         precondition(direct.phase == .stopping && AirInput.stops == 1)
+        // The AirPods path must cancel once and restore input, even without callbacks.
+        currentInput = 10
+        var time = 100.0
+        let before = Sink.starts
+        let auto = Session(clock: {time})
+        auto.toggleDirect()
+        time += 1
+        auto.tick()
+        captured = true
+        auto.tick()
+        precondition(auto.phase == .live && AirInput.starts == 1)
+        precondition(currentInput == 456 && Sink.starts == before)
+        auto.airInput.heard = time + 9
+        time += 10
+        auto.tick()
+        precondition(auto.phase == .live && AirInput.starts == 1)
+        time += 20
+        auto.tick()
+        precondition(auto.phase == .stopping && actions.filter { $0 == "Stop Skydive" }.count == 1)
+        captured = false
+        time += 2
+        auto.tick()
+        precondition(auto.phase == .idle && currentInput == 10)
+        precondition(actions.filter { $0 == "Stop Skydive" }.count == 1)
+        print("PASS AirPods silence cancels once and restores previous input")
+        currentInput = 456
+        present = [10, 123, 456]
+        let native = Session(clock: {time})
+        native.toggleDirect()
+        time += 1
+        native.tick()
+        captured = true
+        native.tick()
+        precondition(native.phase == .live && currentInput == 456)
+        native.cancelDirect()
+        captured = false
+        time += 2
+        native.tick()
+        precondition(native.phase == .idle && currentInput == 456)
+        present = [10, 123]
+        currentInput = 123
+        native.tick()
+        precondition(currentInput == 10)
+        print("PASS same-device restoration and idle Bluetooth disconnect recovery")
         // Polling covers missed console notifications in addition to the setter.
         currentInput = 10
         let missed = Session()
@@ -145,7 +198,7 @@ enum AudioGuard {
         macSessionUnlocked = false
         missed.tick()
         precondition(missed.phase == .stopping)
-        print("PASS virtual output opens only after capture starts")
+        print("PASS silent writer opens first and PCM waits for capture")
         print("PASS session privacy: locked starts, unknown state, live foreign client, direct AirPods, missed lock event")
     }
 }

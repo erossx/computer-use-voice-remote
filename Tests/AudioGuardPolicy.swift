@@ -35,6 +35,13 @@ import Foundation
         ] {
             precondition(result([writer, malformed]) == .unverifiable)
         }
+        var observations = 0
+        precondition(AudioGuard.recheck { observations += 1; return observations == 3 ? .safe : .unverifiable } == .safe)
+        precondition(observations == 3)
+        observations = 0
+        precondition(AudioGuard.recheck { observations += 1; return .unexpectedClient } == .unexpectedClient)
+        precondition(observations == 1)
+        precondition(AudioGuard.recheck { .unverifiable } == .unverifiable)
         print("PASS audio client policy: readers, writers, missing observations, unrelated devices, AirPods")
     }
 }

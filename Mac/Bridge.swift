@@ -10,14 +10,144 @@ enum RemoteProfile: String, CaseIterable, Identifiable {
 }
 
 class Bridge: ObservableObject {
-    let wire = Wire(), session = Session()
+    let session = Session()
+    private let channels: [RemoteProfile: Wire] = [.iphone: Wire(), .visionPro: Wire()]
+    var wire: Wire { channels[profile]! }
+    private var credentials: [RemoteProfile: String] = [:]
+    private var heartbeat: [RemoteProfile: TimeInterval] = [:]
+    private var retries: [RemoteProfile: DispatchWorkItem] = [:]
+    @Published private(set) var online = Set<RemoteProfile>()
+    var paired: Bool { online.contains(profile) }
+
+    enum Source: Equatable {
+        case airPods
+        case remote(RemoteProfile)
+        var title: String {
+            switch self { case .airPods: return "AirPods"; case .remote(let p): return p.title }
+        }
+    }
+    @Published private(set) var owner: Source?
+    private var pending: Source?
+    private var pendingUntil: TimeInterval = 0
+    private var terminating = false
+
+    private func send(_ text: String, to source: Source?) {
+        if case let .remote(p) = source, online.contains(p) { channels[p]?.send(Data(text.utf8)) }
+    }
+
+    private func ready(_ source: Source) -> Bool {
+        guard !terminating, unlocked, macSessionUnlocked else {return false}
+        switch source {
+        case .airPods: return armed && airPodsInput() != nil
+        case .remote(let p): return online.contains(p) && now - (heartbeat[p] ?? 0) < 4
+        }
+    }
+
+    private func request(_ source: Source) {
+        guard ready(source) else {return}
+        if session.phase != .idle {
+            guard source != owner, source != pending else {return}
+            // Only an explicit start may take over. Replacing a queued request
+            // also releases the displaced remote's pending microphone UI.
+            send("대기 중", to: pending)
+            pending = source
+            pendingUntil = now + 7
+            send("준비 중", to: source)
+            session.stop()
+            return
+        }
+        owner = source
+        if source == .airPods {session.toggleDirect()}
+        else {session.receive(Data("on".utf8))}
+        if session.phase == .idle { owner = nil }
+    }
+
+    private func removeSource(_ source: Source) {
+        if pending == source { pending = nil }
+        if owner == source { session.stop() }
+    }
+
+    private func advance() {
+        guard let next = pending else {return}
+        guard now < pendingUntil, ready(next) else {
+            pending = nil
+            send("대기 중", to: next)
+            return
+        }
+        if session.phase == .idle {
+            pending = nil
+            request(next)
+        }
+    }
+
+    func stopAll() {
+        send("대기 중", to: pending)
+        pending = nil
+        if session.direct {session.cancelDirect()} else {session.stop()}
+    }
+    func shutdown() { terminating = true; pending = nil; session.stop() }
+
+    private func receive(_ data: Data, from p: RemoteProfile) {
+        let source = Source.remote(p)
+        if data == Data("ping".utf8) {
+            heartbeat[p] = now
+            channels[p]?.send(Data("pong".utf8))
+            if owner == source {session.receive(data)}
+            return
+        }
+        if data == Data("on".utf8) {request(source);return}
+        if data == Data("off".utf8) || data == Data("cancel".utf8) {
+            if pending == source {
+                pending = nil
+                send("대기 중", to: source)
+                return
+            }
+            if owner == nil && pending == nil && session.phase == .idle && data == Data("cancel".utf8) {
+                session.receive(data)
+                return
+            }
+        }
+        guard owner == source, session.phase != .stopping else {return}
+        session.receive(data)
+    }
+    let timeSetting = SilenceSync()
+    private func syncRegisteredRemotes() {
+        guard unlocked, macSessionUnlocked else { timeSetting.close(); return }
+        for target in [RemoteProfile.iphone, .visionPro] {
+            let source = target == .iphone ? PairStore() : PairStore(service: "kr.leeslab.VoiceRemote.pairing.visionPro")
+            let record = try? source.load()
+            timeSetting.configure(target.rawValue, key: record?.legacy == false ? record?.key : nil, host: true) { [weak self] in
+                self?.unlocked == true && macSessionUnlocked
+            }
+        }
+    }
     private let headsetEnd = HeadsetEnd()
     private let media = MediaButtons()
     @Published private(set) var armed = false
+    @Published private(set) var airPodsRate: Double?
+    var airPodsRecordingLabel: String? {
+        guard armed, let rate = airPodsRate else {return nil}
+        let mode = rate <= 24_000 ? localized("AirPods 표준 녹음") : "AirPods"
+        return mode + " · " + (rate / 1000).formatted() + " kHz"
+    }
+    private func refreshAirPodsRate(_ device: AudioDeviceID?) {
+        var rate: Double?
+        if armed, let device, let stream = ids(device, kAudioDevicePropertyStreams, input)?.first {
+            var address = property(kAudioStreamPropertyPhysicalFormat)
+            var format = AudioStreamBasicDescription()
+            var size = UInt32(MemoryLayout.size(ofValue: format))
+            if AudioObjectGetPropertyData(stream, &address, 0, nil, &size, &format) == noErr,
+               format.mSampleRate.isFinite, format.mSampleRate > 0 {
+                rate = format.mSampleRate
+            }
+        }
+        if airPodsRate != rate { airPodsRate = rate }
+    }
     @Published private(set) var available = false
     @Published var presses = 0
     @Published var signals = 0
-    func arm(_ enabled:Bool) {
+    func arm(_ enabled:Bool, manual: Bool = true) {
+        if manual { UserDefaults.standard.set(enabled, forKey: "airPodsAutoReady") }
         if enabled && (!unlocked || !macSessionUnlocked) {return}
         if enabled, AVCaptureDevice.authorizationStatus(for:.audio) != .authorized {
             let epoch = profileEpoch
@@ -31,24 +161,27 @@ class Bridge: ObservableObject {
             return
         }
         if enabled {
-            guard airPodsInput() != nil, session.phase == .idle else {return}
+            guard airPodsInput() != nil else {return}
             armed = true
             media.enable()
         } else {
             armed = false
             media.disable()
-            session.cancelDirect()
+            if pending == .airPods { pending = nil }
+            if session.phase != .stopping { session.cancelDirect() }
         }
     }
     func localPress() {
         guard unlocked,armed,airPodsInput() != nil else {return}
         presses += 1
-        session.toggleDirect()
+        if pending == .airPods {pending = nil;return}
+        if owner == .airPods {session.cancelDirect();return}
+        request(.airPods)
     }
+    private let diagnosticLevels = CommandLine.arguments.contains("--airo-levels")
     @Published private(set) var peakDB = -96
     @Published var status = "대기 중"
     @Published var link = "연결 준비 중"
-    @Published var paired = false
     @Published var trusted = canControlSkydive()
     @Published private(set) var profile = RemoteProfile(rawValue: UserDefaults.standard.string(forKey: "macRemoteProfile") ?? "") ?? .iphone
     private var store: PairStore {
@@ -63,12 +196,12 @@ class Bridge: ObservableObject {
     func selectProfile(_ next: RemoteProfile) {
         guard next != profile, canSwitchProfile else { return }
         profileEpoch = UUID()
-        retryJob?.cancel(); retryJob = nil
+        if !registered { retries.removeValue(forKey: profile)?.cancel() }
         clearPairingClipboard()
-        wire.close() // invalidates Wire's pending callbacks before changing stores
+        if !registered { wire.close() }
         profile = next
         UserDefaults.standard.set(next.rawValue, forKey: "macRemoteProfile")
-        registered=false; migrating=false; paired=false; phoneApproved=false
+        registered=false; migrating=false; phoneApproved=false
         credential=""; code=""; verification=""; expires=0; approvalDeadline=0
         awaitingReceipt=false; rotatesDiscovery=false; storeError=false; failures=0
         link="연결 준비 중"
@@ -108,8 +241,9 @@ class Bridge: ObservableObject {
     @Published private(set) var unlocked = macSessionUnlocked
     // Old iPhones only discover the original service name. Opt in only after
     // receiving a capability on an authenticated, approved connection.
-    private var discoveryPreference: String {
-        profile == .iphone ? "pairedPeerRotatingDiscoveryV1" : "pairedPeerRotatingDiscoveryV1.visionPro"
+    private var discoveryPreference: String { discoveryKey(profile) }
+    private func discoveryKey(_ target: RemoteProfile) -> String {
+        target == .iphone ? "pairedPeerRotatingDiscoveryV1" : "pairedPeerRotatingDiscoveryV1.visionPro"
     }
     private(set) var rotatesDiscovery = false
     private var credential = ""
@@ -123,8 +257,8 @@ class Bridge: ObservableObject {
     @Published var storeError = false
     private var failures = 0
     var timer: Timer?
-    var lastPing = Date()
     init() {
+        timeSetting.changed = { [weak self] in self?.session.changeDuration($0) }
         headsetEnd.ended = { [weak self] in
             guard let self,self.armed,self.session.direct,self.session.phase != .stopping else {return}
             self.signals += 1
@@ -143,65 +277,17 @@ class Bridge: ObservableObject {
             guard let self else {return}
             if self.session.direct && self.session.phase == .routing {self.headsetEnd.start(self.session.airInput)}
             if self.session.phase == .stopping || self.session.phase == .idle {self.headsetEnd.stop()}
-            if self.armed {self.media.setListening(self.session.phase == .live)}
-            else {self.wire.send(Data(text.utf8))}
-        }
-        wire.onMessage = { [weak self] data in
-            guard let self, self.unlocked, macSessionUnlocked else {return}
-            if !self.verification.isEmpty && data == Data("confirm".utf8) {
-                self.phoneApproved=true
-                return
-            }
-            if self.awaitingReceipt && data == Data("stored".utf8) {
-                self.finishRegistration()
-                return
-            }
-            guard self.paired else {return}
-            if data == Data("discovery-rotation-v1".utf8) {
-                if !self.rotatesDiscovery {
-                    self.rotatesDiscovery = true
-                    UserDefaults.standard.set(true, forKey: self.discoveryPreference)
+            self.media.setListening(self.session.direct && self.session.phase == .live)
+            self.send(text, to: self.owner)
+            if self.session.phase == .idle {
+                self.owner = nil
+                if text != "대기 중" {
+                    self.send(text, to: self.pending)
+                    self.pending = nil
                 }
-                return
             }
-            if data == Data("ping".utf8) {
-                self.lastPing = Date()
-                self.wire.send(Data("pong".utf8))
-            }
-            if self.armed == true || self.session.direct == true {
-                if data == Data("on".utf8) {self.wire.send(Data("Mac에서 AirPods 모드를 꺼주세요".utf8))}
-                return
-            }
-            self.session.receive(data)
         }
-        wire.onConnected = { [weak self] connected in
-            guard let self else {return}
-            phoneApproved=false
-            paired = false
-            verification = ""
-            awaitingReceipt = false
-            lastPing = Date()
-            if !connected {
-                if !session.direct {session.stop()}
-                return
-            }
-            guard unlocked,macSessionUnlocked else {wire.close();return}
-            failures = 0
-            retryJob?.cancel()
-            if registered {
-                finishRegistration()
-            } else if now < expires && !wire.verificationCode.isEmpty {
-                clearPairingClipboard()
-                verification = wire.verificationCode
-                approvalDeadline = min(expires,now+90)
-                link = "등록 승인 대기 중"
-            } else { reset() }
-        }
-        wire.onState = { [weak self] text in
-            guard let self, text != "보안 연결됨" else { return }
-            self.link = self.profile == .visionPro ? text.replacingOccurrences(of: "iPhone", with: "Vision Pro") : text
-        }
-        wire.onFailure = { [weak self] in self?.retry() }
+        for (target, channel) in channels {bind(channel, to: target)}
         observePrivacy()
         if unlocked { restore() } else {link="Mac 잠금을 해제한 뒤 다시 시작하세요"}
         timer = Timer(timeInterval:0.2,repeats:true) { [weak self] _ in
@@ -210,25 +296,97 @@ class Bridge: ObservableObject {
             if unlocked && !registered && expires > 0 && (now >= expires || (!verification.isEmpty && now >= approvalDeadline)) {
                 reset()
             }
-            if awaitingReceipt && now >= approvalDeadline {reset()}
-            let ready = airPodsInput() != nil
+            if awaitingReceipt && now >= approvalDeadline {
+                awaitingReceipt = false
+                host(profile, key:credential)
+            }
+            let route = airPodsInput()
+            refreshAirPodsRate(route)
+            let ready = route != nil
             if available != ready {available = ready}
-            if !ready && armed {arm(false)}
+            if !ready && armed {arm(false, manual:false)}
+            if ready && unlocked && !armed && !terminating &&
+                UserDefaults.standard.object(forKey: "airPodsAutoReady") as? Bool != false &&
+                AVCaptureDevice.authorizationStatus(for:.audio) == .authorized {arm(true, manual:false)}
             session.tick()
             let level = session.phase == .live ? Int(20 * log10(max(0.000016,session.consumePeak()))) : -96
+            if diagnosticLevels && session.phase == .live {
+                NSLog("Airo signal dBFS %d %@", level, session.diagnostics)
+            }
             if peakDB != level { peakDB = level }
-            if paired && Date().timeIntervalSince(lastPing)>4 {wire.close();retry()}
+            for target in Array(online) where now - (heartbeat[target] ?? 0) > 4 {
+                channels[target]?.close()
+                retry(target)
+            }
+            advance()
             let next = canControlSkydive()
             if trusted != next {trusted = next}
         }
         RunLoop.main.add(timer!,forMode:.common)
     }
-    private func finishRegistration() {
-        awaitingReceipt=false
-        paired=true
-        lastPing=Date()
-        link="보안 연결됨"
-        wire.send(Data("ready".utf8))
+    private func bind(_ channel: Wire, to target: RemoteProfile) {
+        channel.onMessage = { [weak self] data in
+            guard let self, unlocked, macSessionUnlocked else { return }
+            if target == profile {
+                if !verification.isEmpty && data == Data("confirm".utf8) {phoneApproved=true;return}
+                if awaitingReceipt && data == Data("stored".utf8) {
+                    awaitingReceipt = false
+                    credentials[target] = credential
+                    markOnline(target)
+                    syncRegisteredRemotes()
+                    return
+                }
+            }
+            guard online.contains(target) else {return}
+            if data == Data("discovery-rotation-v1".utf8) {
+                UserDefaults.standard.set(true, forKey: discoveryKey(target))
+                if target == profile { rotatesDiscovery = true }
+                return
+            }
+            receive(data, from: target)
+        }
+        channel.onConnected = { [weak self, weak channel] connected in
+            guard let self, let channel else {return}
+            if target == profile {
+                phoneApproved=false
+                verification=""
+                awaitingReceipt=false
+            }
+            if !connected {
+                online.remove(target)
+                heartbeat.removeValue(forKey:target)
+                removeSource(.remote(target))
+                return
+            }
+            guard unlocked, macSessionUnlocked else {channel.close();return}
+            retries.removeValue(forKey: target)?.cancel()
+            if credentials[target] != nil {
+                markOnline(target)
+            } else if target == profile, now < expires, !channel.verificationCode.isEmpty {
+                clearPairingClipboard()
+                verification = channel.verificationCode
+                approvalDeadline = min(expires,now+90)
+                link = "등록 승인 대기 중"
+            } else {channel.close();retry(target)}
+        }
+        channel.onState = { [weak self] text in
+            guard let self, target == profile, text != "보안 연결됨" else {return}
+            link = target == .visionPro ? text.replacingOccurrences(of:"iPhone",with:"Vision Pro") : text
+        }
+        channel.onFailure = { [weak self] in self?.retry(target) }
+    }
+
+    private func markOnline(_ target: RemoteProfile) {
+        online.insert(target)
+        heartbeat[target] = now
+        if target == profile { link="보안 연결됨"; failures=0 }
+        channels[target]?.send(Data("ready".utf8))
+    }
+
+    private func host(_ target: RemoteProfile, key: String) {
+        if credentials[target] == key { return }
+        credentials[target] = key
+        channels[target]?.host(code:key, rotating:UserDefaults.standard.bool(forKey:discoveryKey(target)))
     }
 
     func approve() {
@@ -256,6 +414,10 @@ class Bridge: ObservableObject {
 
     func restore() {
         guard unlocked else {return}
+        syncRegisteredRemotes()
+        let other: RemoteProfile = profile == .iphone ? .visionPro : .iphone
+        let alternate = other == .iphone ? PairStore() : PairStore(service: "kr.leeslab.VoiceRemote.pairing.visionPro")
+        if let record = try? alternate.load(), !record.legacy {host(other, key:record.key)}
         do {
             let record=try store.load()
             registered=record?.legacy == false
@@ -265,7 +427,10 @@ class Bridge: ObservableObject {
             expires=registered ? 0 : now+300
             storeError=false
             rotatesDiscovery = registered && UserDefaults.standard.bool(forKey: discoveryPreference)
-            wire.host(code:credential, rotating:rotatesDiscovery)
+            if registered {
+                link = paired ? "보안 연결됨" : (profile == .iphone ? "iPhone 연결을 기다리는 중" : "Vision Pro 연결을 기다리는 중")
+                host(profile, key: credential)
+            } else { wire.host(code:credential, rotating:false) }
         } catch {
             storeError=true
             link="키체인을 열 수 없습니다. 잠금 해제 후 다시 시도하세요."
@@ -299,10 +464,14 @@ class Bridge: ObservableObject {
         session.screenUnlocked=allowed
         if allowed {restore();return}
         profileEpoch = UUID()
-        retryJob?.cancel()
+        retries.values.forEach { $0.cancel() }
+        retries.removeAll()
+        pending = nil
         clearPairingClipboard()
-        arm(false)
-        wire.close()
+        arm(false, manual:false)
+        timeSetting.close()
+        credentials.removeAll()
+        channels.values.forEach { $0.close() }
         code=""; credential=""; verification=""
         link="Mac 잠금을 해제한 뒤 다시 시작하세요"
     }
@@ -313,16 +482,18 @@ class Bridge: ObservableObject {
         for (center,token) in observations {center.removeObserver(token)}
     }
 
-    private var retryJob: DispatchWorkItem?
-    func retry() {
-        retryJob?.cancel()
-        let epoch = profileEpoch
+    private func retry(_ target: RemoteProfile) {
+        retries.removeValue(forKey: target)?.cancel()
         let job = DispatchWorkItem { [weak self] in
-            guard let self, self.profileEpoch == epoch, self.unlocked, !self.paired, !self.credential.isEmpty else {return}
-            if !self.registered && !self.migrating {self.reset();return}
-            self.wire.host(code:self.credential, rotating:self.rotatesDiscovery)
+            guard let self, unlocked, macSessionUnlocked, !online.contains(target) else {return}
+            if let key = credentials[target] {
+                channels[target]?.host(code:key, rotating:UserDefaults.standard.bool(forKey:discoveryKey(target)))
+            } else if target == profile && !credential.isEmpty {
+                if registered {host(target, key:credential)}
+                else if migrating {wire.host(code:credential)} else {reset()}
+            }
         }
-        retryJob = job
+        retries[target] = job
         failures = min(failures+1,5)
         DispatchQueue.main.asyncAfter(deadline:.now()+Double(failures),execute:job)
     }
@@ -331,7 +502,8 @@ class Bridge: ObservableObject {
         profileEpoch = UUID()
         clearPairingClipboard()
         wire.close()
-        retryJob?.cancel()
+        retries.removeValue(forKey:profile)?.cancel()
+        credentials.removeValue(forKey:profile)
         do {
             try store.delete()
             UserDefaults.standard.removeObject(forKey: discoveryPreference)
@@ -351,7 +523,7 @@ final class Delegate:NSObject,NSApplicationDelegate {
     weak var bridge:Bridge?
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let b=bridge,b.session.phase != .idle else{return .terminateNow}
-        b.session.stop()
+        b.shutdown()
         Timer.scheduledTimer(withTimeInterval:0.25,repeats:true){t in
             if b.session.phase == .idle { t.invalidate(); sender.reply(toApplicationShouldTerminate:true) }
         }
@@ -374,8 +546,9 @@ struct MenuContent:View {
     var body:some View {
         Text(localized(b.link));Text(localized(b.status))
         Toggle("AirPods 리모컨",isOn:Binding(get:{b.armed},set:{b.arm($0)})).disabled(!b.available && !b.armed)
+        if let label = b.airPodsRecordingLabel { Text(verbatim: label) }
         Button("연결 화면"){openWindow(id:"connect");NSApp.activate(ignoringOtherApps:true)}
-        Button("듣기 종료"){if b.session.direct {b.session.cancelDirect()} else {b.session.stop()}}
+        Button("듣기 종료"){b.stopAll()}
         Button("Airo 종료"){NSApp.terminate(nil)}
     }
 }

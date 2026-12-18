@@ -18,7 +18,12 @@ final class Wire {
 
     #if WIRE_TEST
     var testPort: NWEndpoint.Port? { listener?.port }
+    static var voicePorts = [String: NWEndpoint.Port]()
+    static var useVoicePorts = false
     static var testJoinPort: NWEndpoint.Port?
+    // Independent test listeners for the per-pair settings channels.
+    var settingsTest = false
+    static var settingsPorts = [String: NWEndpoint.Port]()
     var rejected: (String) -> Void = { _ in }
     #endif
     private var candidates: [UUID: Wire] = [:]
@@ -70,7 +75,8 @@ final class Wire {
                 switch state {
                 case .ready:
                     #if WIRE_TEST
-                    Self.testJoinPort = self.listener?.port
+                    if self.settingsTest { Self.settingsPorts[code] = self.listener?.port }
+                    else { Self.testJoinPort = self.listener?.port; Self.voicePorts[code] = self.listener?.port }
                     #endif
                     self.onState("iPhone 연결을 기다리는 중")
                 case .failed, .waiting:
@@ -96,7 +102,7 @@ final class Wire {
         guard valid(code) else { return }
         let token = generation
         #if WIRE_TEST
-        guard let port = Self.testJoinPort else { fail("테스트 연결 포트가 없습니다."); return }
+        guard let port = settingsTest ? Self.settingsPorts[code] : (Self.useVoicePorts ? Self.voicePorts[code] : Self.testJoinPort) else { fail("테스트 연결 포트가 없습니다."); return }
         attach(NWConnection(host: "127.0.0.1", port: port, using: Self.parameters(code: code)), token: token, role: .join, code: code)
         return
         #else

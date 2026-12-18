@@ -5,6 +5,7 @@ mkdir -p .build
 python3 - <<'PY'
 from pathlib import Path
 mac=Path('Mac/Bridge.swift').read_text().split('final class Delegate')[0].replace('PairStore()', 'macStore').replace('PairStore(service: "kr.leeslab.VoiceRemote.pairing.visionPro")','visionStore').replace('UserDefaults.standard','prefs')
+mac=mac.replace('private(set) var armed','var armed')
 phone=Path('Phone/Remote.swift').read_text().split('#if os(iOS)\n@main struct')[0].replace('#if os(iOS)', '#if true').replace('PairStore()', 'phoneStore').replace('import VisionKit','').replace('import AVFoundation','').replace('UIImpactFeedbackGenerator(style:.medium).impactOccurred()', 'fatalError("unexpected mic start")')
 phone=phone[:phone.index('    func begin()')] + '    func begin(){fatalError("unexpected begin")}\n' + phone[phone.index('    func silence()'):]
 phone=phone[:phone.index('    func setAirPods(')] + '    func setAirPods(_ on:Bool){precondition(!on)}\n    #endif\n' + phone[phone.index('    @Published var code'): ]
@@ -33,23 +34,38 @@ class Mic {
  func start(deliver:@escaping(Data,Float)->Void, failed:@escaping()->Void) throws {fatalError("unexpected mic")}
  func stop(){}
 }
-func airPodsInput()->UInt32? {nil}
+let input = kAudioObjectPropertyScopeInput
+func property(_ s:UInt32)->AudioObjectPropertyAddress{fatalError()}
+func ids(_ a:UInt32,_ b:UInt32,_ c:UInt32)->[UInt32]?{nil}
+var podsPresent=false
+func airPodsInput()->UInt32? {podsPresent ? 456 : nil}
 class Session {
+ func changeDuration(_ value:Int) {}
  var screenUnlocked=true
  let airInput=false
  enum Phase {case idle,live,stopping,routing}
- let phase = Phase.idle
- let direct=false
- func toggleDirect(){fatalError("unexpected direct toggle")}
- func cancelDirect(){}
+ var phase = Phase.idle
+ var direct=false, packets=0, cancels=0
+ func toggleDirect(){direct=true;phase = .live;report("듣는 중")}
+ func cancelDirect(){if direct {stop()}}
  var report:(String)->Void={_ in}
- func receive(_ d:Data){precondition(d == Data("ping".utf8))}
+ func receive(_ d:Data){
+  if d.first == 1 {packets += 1;return}
+  switch String(decoding:d,as:UTF8.self) {
+  case "on": precondition(phase == .idle);phase = .live;report("듣는 중")
+  case "cancel": cancels += 1;stop()
+  case "off": stop()
+  default: break
+  }
+ }
+ let diagnostics = ""
  let outputGaps = 0
  func consumePeak()->Float {0}
- func tick(){}
- func stop(){}
+ func tick(){if phase == .stopping {direct=false;phase = .idle;report("대기 중")}}
+ func stop(){if phase == .live {phase = .stopping;report("종료 확인 중")}}
 }
 func test() throws {
+ Wire.useVoicePorts=true
  defer {try? visionStore.delete();try? macStore.delete();try? phoneStore.delete();prefs.removePersistentDomain(forName:label)}
  var mac=Bridge(),phone=Remote()
  func wait(_ label:String,_ expected:()->Bool) throws {
@@ -107,6 +123,36 @@ func test() throws {
  precondition(mac.registered && mac.code.isEmpty)
  phone.resume()
  try wait("iPhone pairing survives switching to Vision Pro and back",both)
+ let visionKey=UUID().uuidString
+ try visionStore.save(visionKey)
+ mac.restore()
+ let vision=Wire()
+ try wait("second listener"){Wire.voicePorts[visionKey] != nil}
+ vision.join(code:visionKey)
+ try wait("concurrent authenticated remotes"){both() && mac.online.count == 2}
+ mac.selectProfile(.visionPro)
+ precondition(mac.online.count == 2)
+ var replies=[String]()
+ phone.wire.onMessage={replies.append(String(decoding:$0,as:UTF8.self))}
+ phone.send("on")
+ try wait("iPhone starts with Vision Pro selected"){mac.owner == .remote(.iphone) && replies.contains("듣는 중")}
+ vision.send(Data("on".utf8))
+ try wait("Vision Pro takes over"){mac.owner == .remote(.visionPro) && replies.contains("대기 중")}
+ phone.send("cancel")
+ phone.wire.send(Data([1,1,2]))
+ vision.send(Data([1,3,4]))
+ try wait("previous source cannot cancel or inject audio"){mac.session.cancels == 0 && mac.session.packets == 1 && mac.owner == .remote(.visionPro)}
+ podsPresent=true;mac.armed=true
+ mac.localPress()
+ try wait("AirPods take over"){mac.owner == .airPods && mac.session.direct}
+ vision.close()
+ try wait("other disconnect leaves AirPods active"){mac.online.count == 1 && mac.owner == .airPods}
+ phone.send("on")
+ try wait("phone takes over while AirPods armed"){mac.armed && !mac.session.direct && mac.owner == .remote(.iphone)}
+ phone.send("off")
+ try wait("owner releases"){mac.owner == nil && mac.session.phase == .idle}
+ mac.arm(false);podsPresent=false
+ mac.selectProfile(.iphone)
  let before=mac.code
  phone.forget();mac.reset()
  let deleted=try phoneStore.load()==nil

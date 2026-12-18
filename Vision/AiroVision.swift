@@ -36,7 +36,7 @@ private struct SpatialRemote: View {
                             .accessibilityAddTraits(.updatesFrequently)
                         Button { settings = true } label: {
                             Image(systemName:"ellipsis").frame(width:44,height:44)
-                        }.buttonStyle(.borderless).disabled(r.wanted || r.waitingForMac)
+                        }.buttonStyle(.borderless)
                             .accessibilityLabel("설정 및 사용 방법")
                             .popover(isPresented:$settings) { preferences }
                     }.padding(.leading,20).padding(.trailing,6)
@@ -159,9 +159,11 @@ private struct SpatialRemote: View {
             Picker(NSLocalizedString("mic.label", tableName:"Vision", comment:""),selection:$hold) {
                 Text("mode.tap", tableName:"Vision").tag(false)
                 Text("누르고 말하기").tag(true)
-            }.pickerStyle(.segmented)
-            Toggle("마이크를 끌 때 작업도 중단",isOn:$cancel)
-            Button("Mac 등록 삭제",role:.destructive) { deleting=true }
+            }.pickerStyle(.segmented).disabled(r.wanted || r.waitingForMac)
+            Toggle("마이크를 끌 때 작업도 중단",isOn:$cancel).disabled(r.wanted || r.waitingForMac)
+            SilencePicker(sync: r.timeSetting)
+            Text("마이크를 켠 기기로 자동 전환됩니다.").font(.footnote).foregroundStyle(.secondary)
+            Button("Mac 등록 삭제",role:.destructive) { deleting=true }.disabled(r.wanted || r.waitingForMac)
         }.padding(28).frame(width:440)
     }
 
@@ -177,9 +179,10 @@ private struct SpatialRemote: View {
                     Button("승인") { r.confirm() }.disabled(r.confirmed).tint(.mint)
                 }
             } else if r.registered {
+                SilencePicker(sync: r.timeSetting)
                 if !r.paused { ProgressView() }
                 Button("다시 연결") { r.join() }
-                Button("Mac 등록 삭제",role:.destructive) { deleting=true }
+                Button("Mac 등록 삭제",role:.destructive) { deleting=true }.disabled(r.wanted || r.waitingForMac)
             } else {
                 Text("pairing.help", tableName:"Vision")
                     .fixedSize(horizontal:false,vertical:true)

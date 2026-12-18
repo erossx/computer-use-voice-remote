@@ -1,6 +1,6 @@
 import AVFoundation
 // Live signed Airo test target. No screen output or audio files.
-// Captures only Airo Mic via ScreenCaptureKit before starting the AUHAL writer.
+// Prime silent AUHAL output before capturing Airo Mic via ScreenCaptureKit.
 import Cocoa
 import CoreAudio
 import ScreenCaptureKit
@@ -61,13 +61,14 @@ enum CheckError: Error { case deviceBusy, noDisplay, noCapture, audioMismatch }
     let queue = DispatchQueue(label: "test")
     let stream = SCStream(filter: filter, configuration: config, delegate: probe)
     try stream.addStreamOutput(probe, type: .microphone, sampleHandlerQueue: queue)
+    try sink.start(device: v)
+    try await Task.sleep(for: .milliseconds(500))
     try await stream.startCapture()
     try await Task.sleep(for: .seconds(1))
     guard capturing(v) else {
       try await stream.stopCapture()
       throw CheckError.noCapture
     }
-    try sink.start(device: v)
     var packet = Data()
     for i in 0..<960 {
       var x = Int16(sin(Double(i) * Double.pi / 24) * 8192)
@@ -84,10 +85,12 @@ enum CheckError: Error { case deviceBusy, noDisplay, noCapture, audioMismatch }
     print("underruns", sink.outputGaps)
     let interruptions = sink.outputGaps
     try await Task.sleep(for: .milliseconds(350))
+    sink.silence()
     try await stream.stopCapture()
+    sink.stop()
     let (frames, peak, active) = queue.sync { (probe.frames, probe.peak, probe.active) }
     print("frames", frames, "peak", peak, "nonzero", active)
-    guard currentInput == old, (0.24...0.26).contains(peak), active > 165000, interruptions == 0
+    guard currentInput == old, (0.24...0.26).contains(peak), active >= 183950, interruptions == 0
     else { throw CheckError.audioMismatch }
     print("PASS 48 kHz across processes with repeated 65 ms delivery delays")
   }
