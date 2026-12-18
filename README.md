@@ -4,14 +4,14 @@ An open-source voice remote for **OpenAI’s Skydive on Mac**. Press either AirP
 
 Developed independently by LeesLab. This project is not affiliated with, sponsored by, or endorsed by OpenAI or Apple. The current integration targets Skydive only.
 
-[**Download Airo for Mac**](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.1-build26/Airo-1.2.1-build26-macOS.dmg) · [All releases](https://github.com/erossx/computer-use-voice-remote/releases) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md)
+[**Download Airo for Mac**](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.1-build26/Airo-1.2.1-build26-macOS.dmg) · [**Download Airo for iPhone**](https://apps.apple.com/app/id6848177883) · [All releases](https://github.com/erossx/computer-use-voice-remote/releases) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md)
 
 ## Choose your device
 
 | Device | How to get it |
 | --- | --- |
 | Mac | Open the notarized DMG and drag **Airo** to Applications. Includes Airo Mic. |
-| iPhone | [iPhone source](Phone) · A free App Store release is planned. No official iPhone download is available yet. |
+| iPhone | [Get Airo free on the App Store](https://apps.apple.com/app/id6848177883) · [iPhone source](Phone) · Requires Airo for Mac and iOS 17 or later. |
 
 You can use the Mac app on its own. The optional iPhone companion is called **Airo**. All three apps, the virtual microphone and the shared protocol are available under the [MIT license](LICENSE). [Contribute improvements](CONTRIBUTING.md).
 
@@ -76,7 +76,7 @@ For on-device testing use your own team and bundle identifier. See the [contribu
 Computer Use Voice Remote는 Mac에서 OpenAI의 Skydive를 AirPods, iPhone 또는 Apple Vision Pro로 제어하는 독립 앱입니다. OpenAI 또는 Apple과 제휴 관계가 없습니다.
 
 - **Mac** · [공증된 Airo 다운로드](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.1-build26/Airo-1.2.1-build26-macOS.dmg) 후 응용 프로그램 폴더로 옮겨 실행하세요. AirPods을 Mac에 연결하면 iPhone 없이도 사용할 수 있습니다.
-- **iPhone** · [iPhone 소스 코드](Phone)도 MIT 라이선스로 공개합니다. Airo는 Apple App Store에 무료로 출시할 예정입니다. 출시 후 이곳에 다운로드 링크를 안내합니다.
+- **iPhone** · [App Store에서 Airo 무료 다운로드](https://apps.apple.com/app/id6848177883) · iOS 17 이상과 Mac용 Airo가 필요합니다. [iPhone 소스 코드](Phone)도 MIT 라이선스로 공개합니다.
 - 마이크를 설치한 뒤 제어할 앱으로 Skydive만 선택하세요. AirPods 리모컨을 켜고 준비음이 끝나면 스템을 짧게 한 번 누르세요. 다시 누르면 듣기와 진행 중인 작업이 중단됩니다.
 - **Vision Pro** · [visionOS 2.4 이상용 소스](Vision)를 공개합니다. App Store 제출 준비 중입니다. Mac 빌드 26와 Airo Mic 드라이버 5를 사용하세요. Mac에서 AirPods 리모컨을 끄고 Vision Pro를 선택한 뒤 연결 코드를 복사하세요. 같은 네트워크에서 Vision Pro의 Airo에 붙여넣고 숫자가 일치할 때만 Vision Pro와 Mac 순서로 승인하세요.
 - Mac 가상 디스플레이 옆에 버튼을 놓고 마이크를 바라보며 한 번 핀치하세요. ‘듣는 중’이 표시되면 말하고 다시 핀치해 종료하세요. 더보기에서 누르고 말하기와 작업 중단 여부를 설정할 수 있습니다. iPhone과 Vision Pro 등록은 별도로 유지됩니다.
