@@ -6,6 +6,14 @@ import VisionKit
 
 class Remote:ObservableObject {
     let wire = Wire(), mic = Mic()
+    let timeSetting = SilenceSync()
+    private func syncSettings() {
+        guard registered, !legacy, !paused, !background else {timeSetting.close();return}
+        timeSetting.configure("mac", key: saved, host: false) { [weak self] in
+            guard let self else {return false}
+            return registered && !legacy && !paused && !background
+        }
+    }
     #if os(iOS)
     private let headset=Headset()
     @Published var armed=false
@@ -65,10 +73,13 @@ class Remote:ObservableObject {
     @Published var wanted = false
     @Published var level:Float = 0
     @Published var held = false
+    private var quiet = SilenceTimeout()
+    private var uptime: Double { ProcessInfo.processInfo.systemUptime }
     var timer: Timer?
     var last = Date()
     var waitingForMac=false
     init() {
+        timeSetting.changed = { [weak self] in self?.quiet.changeDuration($0) }
         #if os(iOS)
         headset.press = { [weak self] in
             guard let self,self.armed else{return}
@@ -126,6 +137,7 @@ class Remote:ObservableObject {
                     }
                 } else if message=="ready",registered,!legacy,verification.isEmpty {
                     connected=true
+                    syncSettings()
                     enrollmentDeadline=nil
                     failures=0
                     last=Date();status="대기 중";send("ping")
@@ -147,13 +159,13 @@ class Remote:ObservableObject {
                         #if os(iOS)
                         guard !self.armed || self.headset.current else{return}
                         #endif
+                        let now = uptime
+                        if quiet.expired(now: now) { finish(cancel:true); return }
+                        quiet.observe(rms: power, seconds: Double(packet.count / 2) / 48_000, now: now)
                         level=power
-                        #if os(visionOS)
                         wire.send(Data([1])+packet)
-                        #else
-                        wire.send(Data([0])+packet)
-                        #endif
                     },failed:{[weak self] in self?.finish(cancel:self?.armed == true)})
+                    quiet.start(now: uptime)
                     live=true
                     #if os(iOS)
                     headset.listening(true)
@@ -168,6 +180,8 @@ class Remote:ObservableObject {
                 disconnect();status="등록을 다시 시작하세요.";return
             }
             guard connected else{return}
+            // A stalled microphone may stop delivering audio callbacks entirely.
+            if live && quiet.expired(now: uptime) { finish(cancel:true); return }
             if Date().timeIntervalSince(last)>4 {
                 wire.close();retry()
             } else {send("ping")}
@@ -199,6 +213,7 @@ class Remote:ObservableObject {
     }
     func suspend() {
         background=true
+        timeSetting.close()
         silence()
         #if os(iOS)
         setAirPods(false)
@@ -214,6 +229,7 @@ class Remote:ObservableObject {
     }
     func disconnect() {
         paused=true
+        timeSetting.close()
         retryJob?.cancel()
         if wanted {finish(cancel:armed)}
         wire.close()
@@ -235,6 +251,7 @@ class Remote:ObservableObject {
         if let saved {
             retryJob?.cancel()
             paused=false
+            syncSettings()
             wire.join(code:saved)
             return
         }
@@ -265,6 +282,7 @@ class Remote:ObservableObject {
     }
     func silence() {
         requestID=UUID()
+        quiet = SilenceTimeout()
         wanted=false;live=false;level=0;mic.stop()
         #if os(iOS)
         headset.listening(false)
@@ -403,8 +421,11 @@ struct RemoteView:View {
                     Picker("말하기 방식",selection:$r.held){Text("탭하여 전환").tag(false);Text("누르고 말하기").tag(true)}.pickerStyle(.segmented).disabled(r.wanted)
                     Toggle("마이크를 끌 때 작업도 중단",isOn:$stopTaskWhenMicOff).disabled(r.wanted)
                 }
+                SilencePicker(sync: r.timeSetting)
             }.font(.subheadline).padding(20).background(surface,in:RoundedRectangle(cornerRadius:24))
             if r.armed {
+                Label(localized(Headset.highQualityActive ? "AirPods 고음질 녹음" : "AirPods 표준 녹음"),systemImage:"waveform")
+                    .font(.footnote.weight(.medium))
                 Text("화면을 잠그면 음성 입력과 AirPods 리모컨이 꺼집니다.").font(.footnote)
                 Label("AirPods 설정에 따라 마이크를 끌 때 Siri 또는 ‘마이크 끔’ 배너가 잠시 표시될 수 있습니다. 정상적인 동작입니다.",systemImage:"info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -423,6 +444,7 @@ struct RemoteView:View {
                 Label(localized(r.registered ? "등록된 Mac에 자동으로 다시 연결":"Mac에 표시된 QR 코드 스캔"),systemImage:"3.circle.fill")
             }.font(.subheadline).frame(maxWidth:.infinity,alignment:.leading).padding(20).background(surface,in:RoundedRectangle(cornerRadius:24))
             if r.registered {
+                SilencePicker(sync: r.timeSetting)
                 Button {r.join()} label:{Text(localized(r.paused ? "자동 연결 재개":"지금 다시 연결")).frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).controlSize(.large)
                 Button("다른 Mac 등록"){forgetting=true}.frame(minHeight:44)
             } else {
@@ -441,7 +463,8 @@ struct RemoteView:View {
                 VStack(alignment:.leading,spacing:26) {
                     Image("RemoteMark").resizable().scaledToFit().frame(width:80,height:80).clipShape(RoundedRectangle(cornerRadius:22)).accessibilityHidden(true)
                     Text("목소리로 시작하는\n새로운 작업 흐름").font(.largeTitle.bold())
-                    guideSection("1. Mac 준비","Mac에서 Airo와 Skydive를 실행하세요. Mac의 ‘가상 마이크’에서 Airo Mic이 준비됐는지 확인하세요. 제어할 앱으로 Skydive만 선택하고 Mac의 AirPods 리모컨을 꺼 주세요.","laptopcomputer")
+                    Text("마이크를 켠 기기로 자동 전환됩니다.").foregroundStyle(.secondary)
+                    guideSection("1. Mac 준비","Mac에서 Airo와 Skydive를 실행하세요. Mac의 ‘가상 마이크’에서 Airo Mic이 준비됐는지 확인하세요. 제어할 앱으로 Skydive만 선택하세요.","laptopcomputer")
                     guideSection("2. 한 번만 연결","두 기기를 같은 Wi-Fi에 연결하고 Mac의 QR 코드를 스캔하세요. 카메라 사용이 어려우면 연결 코드를 직접 입력할 수 있습니다. 등록 후에는 자동으로 다시 연결합니다.","qrcode")
                     Text("QR 코드를 스캔하고 두 기기의 숫자를 확인한 뒤 iPhone과 Mac 순서로 승인하세요.").font(.footnote)
                     guideSection("3. 탭하고 말하기","마이크 버튼을 누르고 진동이 울리면 말하세요. 다시 탭하거나 누른 손을 떼면 종료합니다. ‘마이크를 끌 때 작업도 중단’ 설정으로 종료 동작을 선택할 수 있습니다.","mic.fill")

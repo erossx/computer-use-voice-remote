@@ -23,8 +23,18 @@ final class Sink {
     private var nativeRate = false
     private var priming = true
     private var attack = 0
-    private let gaps = Atomic<Int>(0)
-    var outputGaps: Int { gaps.load(ordering:.relaxed) }
+    private let underruns = Atomic<Int>(0)
+    private let overflows = Atomic<Int>(0)
+    private let contention = Atomic<Int>(0)
+    private var previousDelivery: UInt64?
+    private var longestInterval: UInt64 = 0
+    var outputGaps: Int {
+        underruns.load(ordering: .relaxed) + overflows.load(ordering: .relaxed) + contention.load(ordering: .relaxed)
+    }
+    // Read on the main queue only. No audio samples or peer identifiers.
+    var diagnostics: String {
+        "empty=\(underruns.load(ordering: .relaxed)) full=\(overflows.load(ordering: .relaxed)) busy=\(contention.load(ordering: .relaxed)) maxIntervalMs=\(longestInterval / 1_000_000)"
+    }
     private let playing = Atomic<Bool>(false)
     private let capacity = 24_000
     private var samples = [Float](repeating: 0, count: 24_000)
@@ -116,7 +126,11 @@ final class Sink {
         guard bound == device else { throw Failure.message("virtual microphone output binding changed.") }
         try Self.validate(device)
         pthread_mutex_lock(&mutex)
-        gaps.store(0,ordering:.relaxed)
+        previousDelivery = nil
+        longestInterval = 0
+        underruns.store(0, ordering: .relaxed)
+        overflows.store(0, ordering: .relaxed)
+        contention.store(0, ordering: .relaxed)
         accepting = true
         pthread_mutex_unlock(&mutex)
         try Self.check(AudioOutputUnitStart(output), "Start virtual microphone output")
@@ -124,10 +138,13 @@ final class Sink {
         complete = true
     }
 
-    // Vision Pro already supplies the device rate. Decode outside the render lock
+    // iPhone and Vision Pro already supply the device rate. Decode outside the render lock
     // and commit a whole packet with at most two contiguous copies.
     func push48(_ data: Data) {
         guard !data.isEmpty, data.count.isMultiple(of:2), data.count <= 16_384 else {return}
+        let instant = DispatchTime.now().uptimeNanoseconds
+        if let previousDelivery { longestInterval = max(longestInterval, instant &- previousDelivery) }
+        previousDelivery = instant
         let packet = data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
             stride(from:0,to:raw.count,by:2).map {
                 Float(Int16(littleEndian:raw.loadUnaligned(fromByteOffset:$0,as:Int16.self))) / 32768
@@ -138,14 +155,14 @@ final class Sink {
         guard accepting else { return }
         if !nativeRate {
             nativeRate = true
-            targetFrames = 5760 // 120 ms, increasing only on observed starvation
+            targetFrames = 9600 // 200 ms, increasing only on observed starvation
         }
         let excess = max(0, count + packet.count - capacity)
         if excess > 0 {
             readIndex = (readIndex + excess) % capacity
             count -= excess
             attack = 0
-            gaps.wrappingAdd(1,ordering:.relaxed)
+            overflows.wrappingAdd(1,ordering:.relaxed)
         }
         let end = (readIndex + count) % capacity
         let first = min(packet.count,capacity-end)
@@ -165,7 +182,7 @@ final class Sink {
         pthread_mutex_lock(&mutex)
         defer { pthread_mutex_unlock(&mutex) }
         guard accepting else { return }
-        if count + data.count > capacity { gaps.wrappingAdd(1,ordering:.relaxed) }
+        if count + data.count > capacity { overflows.wrappingAdd(1,ordering:.relaxed) }
         data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             for byte in bytes {
                 guard let low = lowByte else {
@@ -181,6 +198,10 @@ final class Sink {
             }
         }
     }
+
+    /// Erase pending audio now, but keep the HAL clock running in silence
+    /// until the ScreenCaptureKit reader closes.
+    func silence() { clear() }
 
     func stop() {
         lifecycle.lock()
@@ -233,7 +254,7 @@ final class Sink {
         flags.pointee.insert(.unitRenderAction_OutputIsSilence)
         // The real-time callback never waits for packet processing.
         guard pthread_mutex_trylock(&mutex) == 0 else {
-            if playing.load(ordering:.relaxed) { gaps.wrappingAdd(1,ordering:.relaxed) }
+            if playing.load(ordering:.relaxed) { contention.wrappingAdd(1,ordering:.relaxed) }
             return noErr
         }
         defer { pthread_mutex_unlock(&mutex) }
@@ -247,8 +268,8 @@ final class Sink {
         }
         let available = min(frames, Int(buffers[0].mDataByteSize) / 8, count)
         if available < frames {
-            if nativeRate {targetFrames = min(11520,targetFrames + 1920)}
-            gaps.wrappingAdd(1,ordering:.relaxed)
+            if nativeRate {targetFrames = min(14400,targetFrames + 1920)}
+            underruns.wrappingAdd(1,ordering:.relaxed)
             playing.store(false,ordering:.relaxed)
             priming = true
         }

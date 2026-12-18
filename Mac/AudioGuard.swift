@@ -86,8 +86,19 @@ enum AudioGuard {
     static func check(device: UInt32, requireWriter: Bool) -> Verdict {
         // Core Audio can change its process list while taking a snapshot.
         // Recheck synchronously, without passing audio through during the retry.
-        let first = snapshot(device:device,requireWriter:requireWriter)
-        return first == .unverifiable ? snapshot(device:device,requireWriter:requireWriter) : first
+        recheck { snapshot(device: device, requireWriter: requireWriter) }
+    }
+
+    // HAL may publish an object before all of its properties are readable.
+    // No packet is accepted on an incomplete observation. Never retry a known
+    // unauthorized client. This runs on the control queue, not the render thread.
+    static func recheck(_ read: () -> Verdict) -> Verdict {
+        for delay in [0.0, 0.002, 0.005, 0.010] {
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            let result = read()
+            if result != .unverifiable { return result }
+        }
+        return .unverifiable
     }
 
     private static func snapshot(device: UInt32, requireWriter: Bool) -> Verdict {

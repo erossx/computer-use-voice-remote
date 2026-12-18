@@ -6,23 +6,35 @@ import Darwin
 /// Input-only AUHAL pinned to one physical Bluetooth AirPods device.
 final class AirInput {
     private var unit: AudioUnit?
-    private var sink: Sink?
+    // Meter only. Skydive reads the physical AirPods microphone directly.
+    private var peak: Float = 0
+    func consumePeak() -> Float {
+        pthread_mutex_lock(&mutex)
+        defer { pthread_mutex_unlock(&mutex) }
+        let result = peak
+        peak = 0
+        return result
+    }
     private var muted = true
     private var mutex = pthread_mutex_t()
     private var storage: UnsafeMutablePointer<Float>?
     private var channels = 0
     private var maximumFrames = 0
-    private var step = 1.0
-    private var inputPosition = 0.0
-    private var nextOutputPosition = 0.0
-    private var previous: Float = 0
-    private var firstSample = true
+    private var inputRate = 48_000.0
+    private var activity = InputActivity()
+    private var lastSound: Double?
+
+    func lastSoundTime() -> Double? {
+        pthread_mutex_lock(&mutex)
+        defer { pthread_mutex_unlock(&mutex) }
+        return lastSound
+    }
 
     init() { pthread_mutex_init(&mutex, nil) }
     deinit { stop(); pthread_mutex_destroy(&mutex) }
 
     // start and stop belong to the owning app's main thread.
-    func start(device: AudioDeviceID, sink: Sink) throws {
+    func start(device: AudioDeviceID) throws {
         stop()
         let label = getName(device).lowercased()
         guard device != 0, label.contains("airpods") || label.contains("에어팟"),
@@ -51,7 +63,6 @@ final class AirInput {
                 AudioComponentInstanceDispose(audio)
                 pthread_mutex_lock(&mutex)
                 unit = nil
-                self.sink = nil
                 storage?.deallocate()
                 storage = nil
                 pthread_mutex_unlock(&mutex)
@@ -105,13 +116,11 @@ final class AirInput {
         channels = Int(channelCount)
         maximumFrames = Int(frames)
         storage = .allocate(capacity: maximumFrames * channels)
-        step = rate / 24_000
-        inputPosition = 0
-        nextOutputPosition = 0
-        previous = 0
-        firstSample = true
+        activity = InputActivity()
+        lastSound = nil
+        inputRate = rate
         unit = audio
-        self.sink = sink
+        peak = 0
         muted = false
         pthread_mutex_unlock(&mutex)
         try check(AudioOutputUnitStart(audio), "Start AirPods microphone")
@@ -119,7 +128,6 @@ final class AirInput {
     }
 
     /// On return, any in-flight push has finished and all future pushes are gated.
-    /// The owner can stop Sink as well to discard audio already queued there.
     func mute() {
         pthread_mutex_lock(&mutex)
         muted = true
@@ -131,7 +139,6 @@ final class AirInput {
         pthread_mutex_lock(&mutex)
         let audio = unit
         unit = nil
-        sink = nil
         pthread_mutex_unlock(&mutex)
         if let audio {
             AudioOutputUnitStop(audio)
@@ -150,7 +157,7 @@ final class AirInput {
                          time: UnsafePointer<AudioTimeStamp>, frames: UInt32) -> OSStatus {
         guard pthread_mutex_trylock(&mutex) == 0 else { return noErr }
         defer { pthread_mutex_unlock(&mutex) }
-        guard !muted, let unit, let sink, let storage,
+        guard !muted, let unit, let storage,
               frames > 0, Int(frames) <= maximumFrames else { return noErr }
         var buffers = AudioBufferList(mNumberBuffers: 1,
             mBuffers: AudioBuffer(mNumberChannels: UInt32(channels),
@@ -161,31 +168,14 @@ final class AirInput {
             muted = true
             return status
         }
-        var packet = Data()
-        packet.reserveCapacity((Int(Double(frames) / step) + 2) * 2)
-        for frame in 0..<Int(frames) {
-            var mono: Float = 0
-            for channel in 0..<channels { mono += storage[frame * channels + channel] }
-            mono /= Float(channels)
-            if !mono.isFinite { mono = 0 }
-            mono = max(-1, min(1, mono))
-            if firstSample { previous = mono; firstSample = false }
-            while nextOutputPosition <= inputPosition {
-                let fraction = Float(max(0, min(1, nextOutputPosition - (inputPosition - 1))))
-                let sample = previous + (mono - previous) * fraction
-                let pcm = Int16(max(-32_768, min(32_767, Int((sample * 32_768).rounded()))))
-                let bits = UInt16(bitPattern: pcm)
-                packet.append(UInt8(truncatingIfNeeded: bits))
-                packet.append(UInt8(truncatingIfNeeded: bits >> 8))
-                nextOutputPosition += step
-            }
-            previous = mono
-            inputPosition += 1
+        let count = min(Int(frames) * channels, Int(buffers.mBuffers.mDataByteSize) / 4)
+        guard count > 0 else { return noErr }
+        let level = AirMeter.measure(UnsafeBufferPointer(start: storage, count: count))
+        peak = max(peak, level.peak)
+        let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+        if activity.observe(rms: level.rms, seconds: Double(count / channels) / inputRate, now: now) {
+            lastSound = now
         }
-        // Keep positions small while retaining fractional phase across callbacks.
-        nextOutputPosition -= inputPosition
-        inputPosition = 0
-        if !packet.isEmpty { sink.push(packet) }
         return noErr
     }
 
@@ -201,5 +191,19 @@ final class AirInput {
             case .status(let operation, let status): return "\(operation): \(status)"
             }
         }
+    }
+}
+
+enum AirMeter {
+    static func measure(_ samples: UnsafeBufferPointer<Float>) -> (peak: Float, rms: Float) {
+        guard !samples.isEmpty else { return (0, 0) }
+        var peak: Float = 0
+        var energy: Float = 0
+        for sample in samples {
+            let magnitude = sample.isFinite ? min(1, abs(sample)) : 0
+            peak = max(peak, magnitude)
+            energy += magnitude * magnitude
+        }
+        return (peak, sqrt(energy / Float(samples.count)))
     }
 }

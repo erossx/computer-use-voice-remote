@@ -90,9 +90,9 @@ struct Dashboard: View {
                 Divider()
                 step("airpodspro","AirPods으로 바로 시작","Mac 사운드 출력에서 AirPods을 선택하고 리모컨을 켜세요. 마이크 접근을 허용한 뒤 스템을 한 번 누르면 시작하고, 다시 누르면 듣기와 작업이 중단됩니다.")
                 Divider()
-                step("iphone","iPhone으로 연결하려면","Mac의 AirPods 리모컨을 끄고 같은 Wi-Fi에서 iPhone의 Airo로 QR 코드를 한 번 스캔하세요. 이후에는 자동으로 연결됩니다.")
+                step("iphone","iPhone으로 연결하려면","같은 Wi-Fi에서 iPhone의 Airo로 QR 코드를 한 번 스캔하세요. 이후에는 자동으로 연결됩니다.")
                 Divider()
-                step("visionpro","Vision Pro로 연결하려면","연결 기기에서 Vision Pro를 선택하고 연결 코드를 복사하세요. Vision Pro의 Airo에 붙여넣은 뒤 두 기기의 숫자를 확인하고 승인하세요. iPhone 등록은 유지됩니다.")
+                step("visionpro","Vision Pro로 연결하려면","기기 등록 관리에서 Vision Pro를 선택하고 연결 코드를 복사하세요. Vision Pro의 Airo에 붙여넣은 뒤 두 기기의 숫자를 확인하고 승인하세요. iPhone 등록은 유지됩니다.")
             }.panel()
             Text(localized(notice)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Button(localized(didRead ? "닫기" : "시작하기")) { didRead=true; help=false }
@@ -114,7 +114,7 @@ struct Dashboard: View {
         if !idle { return b.session.direct ? "듣기 및 작업 중단" : "듣기 종료" }
         if !b.trusted { return "Skydive 제어 허용" }
         if b.armed { return "AirPods으로 말하기" }
-        return b.available ? "AirPods 리모컨 켜기" : "\(b.profile.title)에서 말하기"
+        return b.available ? "AirPods 리모컨 켜기" : "\((b.online.contains(.iphone) ? RemoteProfile.iphone : b.online.first ?? b.profile).title)에서 말하기"
     }
 
     private var controls: some View {
@@ -124,7 +124,7 @@ struct Dashboard: View {
                     wave
                     Button {
                         if !idle {
-                            if b.session.direct { b.session.cancelDirect() } else { b.session.stop() }
+                            b.stopAll()
                         } else if !b.trusted { _ = canControlSkydive(prompt:true) }
                         else if b.armed { b.localPress() }
                         else { b.arm(true) }
@@ -142,11 +142,11 @@ struct Dashboard: View {
                 }.padding(.top,4)
                 Text(localized(b.status)).font(.title.bold()).multilineTextAlignment(.center)
                 if live {
-                    Text(verbatim: b.peakDB <= -95 ? "Airo Mic  ·  −∞ dBFS" : "Airo Mic  ·  \(b.peakDB) dBFS")
+                    Text(verbatim: (b.owner?.title ?? "Airo") + (b.peakDB <= -95 ? "  ·  −∞ dBFS" : "  ·  \(b.peakDB) dBFS"))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         .accessibilityValue("Buffer interruptions \(b.session.outputGaps)")
                 }
-                Text(localized(idle && b.trusted && !b.available && !b.armed && !b.paired ? "AirPods 또는 \(b.profile.title)을 연결하세요" : action))
+                Text(localized(idle && b.trusted && !b.available && !b.armed && b.online.isEmpty ? "AirPods 또는 \(b.profile.title)을 연결하세요" : action))
                     .foregroundStyle(.secondary)
             }
             VStack(alignment:.leading,spacing:12) {
@@ -154,14 +154,28 @@ struct Dashboard: View {
                     Label("AirPods 리모컨",systemImage:"airpodspro").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
                 }.toggleStyle(.switch).disabled(!b.armed && (!b.available || !idle))
                 if b.armed {
+                    if let label = b.airPodsRecordingLabel {
+                        Label(label, systemImage: "waveform")
+                            .font(.subheadline.weight(.medium))
+                    }
                     Text("AirPods 마이크 전용  ·  한 번 눌러 시작, 다시 눌러 중단")
                     Text("다른 앱의 재생 버튼도 마이크를 켤 수 있습니다.").font(.caption)
                     Text(localized(notice)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 } else {
                     Text(localized(b.available ? "Mac에 직접 연결됨 · iPhone 없이 사용 가능" : "Mac의 사운드 출력에서 AirPods을 선택하세요.")).foregroundStyle(.secondary)
                 }
+                SilencePicker(sync: b.timeSetting)
                 Divider()
-                Picker("연결 기기", selection: Binding(get: { b.profile }, set: { b.selectProfile($0) })) {
+                Text("마이크를 켠 기기로 자동 전환됩니다.").font(.subheadline).foregroundStyle(.secondary)
+                if !b.online.isEmpty {
+                    HStack(spacing:16) {
+                        ForEach(RemoteProfile.allCases.filter { b.online.contains($0) }) { peer in
+                            Label(peer.title,systemImage:peer.symbol).foregroundStyle(.green)
+                        }
+                    }.font(.subheadline.weight(.medium))
+                }
+                Text("기기 등록 관리").font(.headline)
+                Picker("기기 등록 관리", selection: Binding(get: { b.profile }, set: { b.selectProfile($0) })) {
                     ForEach(RemoteProfile.allCases) { profile in Text(profile.title).tag(profile) }
                 }.pickerStyle(.segmented).disabled(!b.canSwitchProfile)
                 HStack {
@@ -175,7 +189,7 @@ struct Dashboard: View {
                     Button("새 QR 코드 표시"){b.reset()}
                 } else if b.registered || b.paired {
                     HStack {
-                        Text(localized(b.armed ? "사용하려면 AirPods 리모컨을 끄세요." : "등록된 \(b.profile.title) 자동 연결")).foregroundStyle(.secondary)
+                        Text(localized("등록된 \(b.profile.title) 자동 연결")).foregroundStyle(.secondary)
                         Spacer()
                         resetButton
                     }

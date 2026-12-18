@@ -3,7 +3,7 @@ import Foundation
 
 /// Permission must be granted before starting. Call start/stop on the main thread.
 final class Mic {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private let lock = NSLock()
     private var generation: UInt64 = 0
     private var active = false
@@ -32,40 +32,36 @@ final class Mic {
                 try AVAudioApplication.shared.setInputMuted(false)
                 guard let mic = session.currentRoute.inputs.first, mic.uid == headsetID, Headset.pods(mic) else {throw Headset.Failure.unavailable}
             } else {
-            try session.setCategory(.record, mode: .measurement, options: [])
-            try session.setActive(true)
-            guard let microphone = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else {
-                throw NSError(domain: "Mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in microphone unavailable"])
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+                try? session.setPreferredSampleRate(48_000)
+                try session.setActive(true)
+                guard let microphone = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else {
+                    throw NSError(domain: "Mic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in microphone unavailable"])
+                }
+                try session.setPreferredInput(microphone)
+                guard session.currentRoute.inputs.first?.uid == microphone.uid else {
+                    throw NSError(domain: "Mic", code: 1)
+                }
             }
-            try session.setPreferredInput(microphone)
-            }
+            #endif
+            #if os(iOS)
+            // A fresh graph prevents voice processing from changing the AirPods recording route.
+            engine = AVAudioEngine()
             #endif
             let input = engine.inputNode
-            #if os(visionOS)
-            // Process speech before converting to 24 kHz. Keep Mac Virtual Display audio audible.
-            if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
-            input.isVoiceProcessingAGCEnabled = true
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-                enableAdvancedDucking: false, duckingLevel: .min)
-            guard session.currentRoute.inputs.first?.portType == .builtInMic else {
-                throw NSError(domain:"Mic",code:1)
+            if headsetID == nil {
+                if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
+                input.isVoiceProcessingAGCEnabled = true
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false, duckingLevel: .min)
+                guard session.currentRoute.inputs.first?.portType == .builtInMic else {
+                    throw NSError(domain:"Mic",code:1)
+                }
             }
-            #endif
             let expectedID = session.currentRoute.inputs.first?.uid
             let source = input.outputFormat(forBus: 0)
-            #if os(visionOS)
-            let rate = 48_000.0
             let pendingLimit = 12
-            #else
-            let rate = 24_000.0
-            let pendingLimit = 4
-            #endif
-            guard source.sampleRate > 0, source.channelCount > 0,
-                  let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate,
-                                             channels: 1, interleaved: true),
-                  let converter = AVAudioConverter(from: source, to: target) else {
-                throw NSError(domain: "Mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unsupported microphone format"])
-            }
+            let converter = try VoiceConverter(source: source)
             lock.lock()
             active = true
             let token = generation
@@ -99,17 +95,7 @@ final class Mic {
                 object: session, queue: .main) { _ in fail() })
             input.installTap(onBus: 0, bufferSize: 1024, format: source) { [weak self] buffer, _ in
                 guard let self, self.isCurrent(token) else { return }
-                let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * rate / source.sampleRate)) + 64
-                guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { fail(); return }
-                var supplied = false
-                var error: NSError?
-                let status = converter.convert(to: output, error: &error) { _, state in
-                    if supplied { state.pointee = .noDataNow; return nil }
-                    supplied = true
-                    state.pointee = .haveData
-                    return buffer
-                }
-                guard error == nil, status != .error else { fail(); return }
+                guard let output = converter.convert(buffer) else { fail(); return }
                 guard let samples = output.int16ChannelData?[0] else { return }
                 var offset = 0
                 while offset < Int(output.frameLength) {
@@ -171,5 +157,39 @@ final class Mic {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         engine.stop()
         if tapped { engine.inputNode.removeTap(onBus: 0) }
+    }
+}
+
+/// Keep the converter alive across taps so fractional-rate inputs retain phase.
+final class VoiceConverter {
+    private let converter: AVAudioConverter
+    private let target: AVAudioFormat
+
+    init(source: AVAudioFormat) throws {
+        guard source.sampleRate > 0, source.channelCount > 0,
+              let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                         channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: source, to: target) else {
+            throw NSError(domain: "Mic", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unsupported microphone format"])
+        }
+        self.target = target
+        self.converter = converter
+        if source.sampleRate != target.sampleRate {
+            converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        }
+    }
+
+    func convert(_ input: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * target.sampleRate / input.format.sampleRate)) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true
+            state.pointee = .haveData
+            return input
+        }
+        return error == nil && status != .error ? output : nil
     }
 }
