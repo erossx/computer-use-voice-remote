@@ -6,6 +6,20 @@ Developed independently by LeesLab. This project is not affiliated with, sponsor
 
 [**Download Airo for Mac**](https://github.com/erossx/computer-use-voice-remote/releases/download/v1.2.2-build35/Airo-1.2.2-build35-macOS.dmg) · [**Download Airo for iPhone**](https://apps.apple.com/app/id6848177883) · [All releases](https://github.com/erossx/computer-use-voice-remote/releases) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md)
 
+## Key features
+
+- **Automatic microphone switching.** Tap the microphone on iPhone, pinch it on Vision Pro, or press either AirPods stem with the Mac remote enabled. Airo switches to that microphone without a trip to Mac settings. Only one microphone streams at a time.
+- **Auto-stop after silence.** Choose **10, 20, or 30 seconds**. If Airo detects no speech for that long, it turns off the microphone and asks Skydive to stop the current task.
+- **Synced timer.** Change the silence timeout on your Mac, iPhone, or Vision Pro. The most recent selection applies across connected devices.
+
+## 주요 기능
+
+- **마이크 자동 전환** · iPhone에서 마이크를 탭하거나 Vision Pro에서 마이크를 핀치하세요. Mac에 연결된 AirPods은 리모컨을 켠 상태에서 스템을 한 번 누르세요. Mac에서 입력을 바꿀 필요 없이 마지막으로 켠 마이크 하나만 음성을 전송합니다.
+- **무음 자동 중단** · **10초, 20초, 30초** 중 선택한 시간 동안 말소리가 감지되지 않으면 Airo가 마이크를 끄고 Skydive에 진행 중인 작업의 중단을 요청합니다.
+- **무음 시간 동기화** · Mac, iPhone, Vision Pro 중 어느 기기에서든 마지막으로 선택한 시간이 연결된 모든 기기에 적용됩니다.
+
+[한국어 설치 및 사용 안내](#한국어-안내)
+
 ## Choose your device
 
 | Device | How to get it |
@@ -22,7 +36,6 @@ The [native visionOS app](Vision) requires visionOS 2.4 or later. It is availabl
 1. On the Mac, open Skydive and Airo. Under Manage paired devices, select **Vision Pro** and copy the pairing code.
 2. On the same trusted network, paste the code in Airo on Vision Pro. Compare the digits and approve on Vision Pro first, then Mac.
 3. Place the small window beside Mac Virtual Display. Look at the microphone and pinch once. Wait for the listening indicator. Pinch again to stop. The ellipsis menu includes push-to-talk and the option to stop the current task.
-4. Keep both remotes connected. Starting a microphone on iPhone, Vision Pro or Mac-connected AirPods switches the active input. Only one microphone streams at a time. Choose 10, 20 or 30 seconds of silence to stop listening and request a task stop. The latest selection syncs across paired devices.
 
 Build with the visionOS SDK after generating the project. Choose your own signing team and bundle ID for device deployment.
 
@@ -100,5 +113,3 @@ zsh Tests/Pairing.sh
 ```
 
 For a suspected security issue, use [private vulnerability reporting](https://github.com/erossx/computer-use-voice-remote/security/advisories/new). Omit pairing codes, credentials and recordings.
-
-- iPhone과 Vision Pro가 동시에 연결돼 있어도 마이크를 켠 기기로 전환됩니다. Mac에 연결한 AirPods도 지원합니다. 10초, 20초, 30초 중 마지막으로 선택한 무음 시간이 동기화되며, 시간이 지나면 마이크를 끄고 작업 중단을 요청합니다.
