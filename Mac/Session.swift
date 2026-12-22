@@ -45,6 +45,8 @@ final class Session {
     private var restoredHeadset: UInt32?
     private var nextRecovery = 0.0
     private var recoveryNotice = false
+    private var captureSince: Double?
+    private var lastAudio = 0.0
     private var requested = false, stopTask = false
     private var since = 0.0, lastBeat = 0.0, lastAttempt = 0.0
     var report: (String)->Void = { _ in }
@@ -64,7 +66,8 @@ final class Session {
     func receive(_ data: Data) {
         guard !direct else { return }
         if data.first == 0 || data.first == 1 {
-            if phase == .live && data.count % 2 == 1 && currentInput == device && privacyCheck(requireWriter: true) {
+            if phase == .live && data.count >= 3 && data.count <= 16385 && data.count % 2 == 1 && currentInput == device && privacyCheck(requireWriter: true) {
+                lastAudio = now
                 if data.first == 1 { sink.push48(Data(data.dropFirst())) }
                 else { sink.push(Data(data.dropFirst())) }
             }
@@ -160,27 +163,44 @@ final class Session {
             guard currentInput == device, !capturing(device) else {return stop()}
             guard privacyCheck(requireWriter: !direct) else {return}
             requested = true
+            captureSince = nil
             transition(.starting)
             _ = press(["Start Voice"])
         case .starting:
             if currentInput != device || elapsed > 12 {return stop()}
-            if capturing(device),menuItems().map(name).contains("Stop Voice") {
-                if direct, let headset {
-                    // Skydive captures AirPods directly. Airo only measures silence.
-                    do { try airInput.start(device:headset) }
-                    catch {
-                        stop()
-                        report("AirPods 입력을 열 수 없습니다 · " + error.localizedDescription)
-                        return
-                    }
-                }
-                guard currentInput == device, capturing(device) else { return stop() }
-                guard privacyCheck(requireWriter: !direct) else { return }
-                transition(.live)
-                if direct { quiet.start(now: since) }
-                report("듣는 중")
+            guard capturing(device), menuItems().map(name).contains("Stop Voice") else {
+                captureSince = nil
+                return
             }
+            // Opening a reader precedes speech readiness. Keep the remote mic
+            // closed during startup and restart this wait if capture disappears.
+            if !direct {
+                if captureSince == nil { captureSince = now }
+                guard let start = captureSince, now - start >= 4 else { return }
+                lastAudio = now
+            }
+            if direct, let headset {
+                // Skydive captures AirPods directly. Airo only measures silence.
+                do { try airInput.start(device:headset) }
+                catch {
+                    stop()
+                    report("AirPods 입력을 열 수 없습니다 · " + error.localizedDescription)
+                    return
+                }
+            }
+            guard currentInput == device, capturing(device) else { return stop() }
+            guard privacyCheck(requireWriter: !direct) else { return }
+            transition(.live)
+            if direct { quiet.start(now: since) }
+            report("듣는 중")
         case .live:
+            // Heartbeats can continue even when a remote audio tap has stalled.
+            if !direct && now - lastAudio >= 3 {
+                stopTask = true
+                stop()
+                report("마이크를 열 수 없습니다")
+                return
+            }
             if direct {
                 if let t = airInput.lastSoundTime(), t >= since { quiet.heardSound(now: t) }
                 if quiet.expired(now: now) { return cancelDirect() }

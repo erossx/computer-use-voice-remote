@@ -1,5 +1,6 @@
 import Foundation
 import AudioToolbox
+import AVFoundation
 import CoreAudio
 import Darwin
 import Synchronization
@@ -91,10 +92,12 @@ final class Sink {
             }
         }
 
-        var disabled: UInt32 = 0
+        // Bring up both directions on the same HAL clock before replayd joins.
+        // Never request new permissions or pull samples from the input bus.
+        var duplex: UInt32 = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? 1 : 0
         var enabled: UInt32 = 1
         try Self.check(AudioUnitSetProperty(output, kAudioOutputUnitProperty_EnableIO,
-            kAudioUnitScope_Input, 1, &disabled, 4), "Disable microphone input")
+            kAudioUnitScope_Input, 1, &duplex, 4), "Configure virtual device input")
         try Self.check(AudioUnitSetProperty(output, kAudioOutputUnitProperty_EnableIO,
             kAudioUnitScope_Output, 0, &enabled, 4), "Enable output")
         var target = device
@@ -155,7 +158,7 @@ final class Sink {
         guard accepting else { return }
         if !nativeRate {
             nativeRate = true
-            targetFrames = 9600 // 200 ms, increasing only on observed starvation
+            targetFrames = 17280 // 360 ms covers observed 335 ms delivery stalls
         }
         let excess = max(0, count + packet.count - capacity)
         if excess > 0 {
@@ -268,7 +271,7 @@ final class Sink {
         }
         let available = min(frames, Int(buffers[0].mDataByteSize) / 8, count)
         if available < frames {
-            if nativeRate {targetFrames = min(14400,targetFrames + 1920)}
+            if nativeRate {targetFrames = min(21120,targetFrames + 1920)}
             underruns.wrappingAdd(1,ordering:.relaxed)
             playing.store(false,ordering:.relaxed)
             priming = true
