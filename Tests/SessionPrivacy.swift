@@ -117,16 +117,31 @@ enum AudioGuard {
         locked.receive(Data("on".utf8))
         precondition(locked.phase == .idle && Sink.starts == 0)
         AudioGuard.verdict = .safe
-        let phone = Session()
+        var clock = 10.0
+        let phone = Session(clock: { clock })
         phone.receive(Data("on".utf8))
         precondition(phone.phase == .routing)
-        Thread.sleep(forTimeInterval: 0.51)
+        clock += 0.51
         phone.tick()
         precondition(phone.phase == .starting && Sink.starts == 1)
         phone.receive(Data([1,1,2]))
         precondition(Sink.nativePackets == 0)
         captured = true
         phone.tick()
+        func advance(_ delta: Double) {
+            clock += delta
+            phone.receive(Data("ping".utf8))
+            phone.tick()
+        }
+        advance(2)
+        captured = false
+        advance(0.1)
+        captured = true
+        advance(0.1)
+        advance(2)
+        phone.receive(Data([1,1,2]))
+        precondition(phone.phase == .starting && Sink.nativePackets == 0)
+        advance(2.1)
         precondition(phone.phase == .live && Sink.starts == 1)
         phone.receive(Data([0,1,2]))
         precondition(Sink.pushes == 1)
@@ -191,6 +206,27 @@ enum AudioGuard {
         native.tick()
         precondition(currentInput == 10)
         print("PASS same-device restoration and idle Bluetooth disconnect recovery")
+        let previousActions = actions.count
+        let stalled = Session(clock: { clock })
+        stalled.receive(Data("on".utf8))
+        clock += 1
+        stalled.tick()
+        captured = true
+        for _ in 0...4 {
+            stalled.receive(Data("ping".utf8))
+            stalled.tick()
+            clock += 1
+        }
+        precondition(stalled.phase == .live)
+        for _ in 0..<3 {
+            stalled.receive(Data("ping".utf8))
+            stalled.tick()
+            clock += 1
+        }
+        precondition(stalled.phase == .stopping && actions.dropFirst(previousActions).filter { $0 == "Stop Skydive" }.count == 1)
+        captured = false
+        currentInput = 10
+        print("PASS unstable capture resets readiness and heartbeat alone cannot sustain streaming")
         // Polling covers missed console notifications in addition to the setter.
         currentInput = 10
         let missed = Session()
